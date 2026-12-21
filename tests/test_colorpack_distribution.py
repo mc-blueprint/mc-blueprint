@@ -47,6 +47,7 @@ def test_smoke_uses_planned_modern_frame_without_wall_prior(tmp_path, monkeypatc
         assert document["style"] == "modern"
         assert document["site"]["biome"] == "plains"
         assert "palette.accent=1" in overrides
+        assert ("palette.materials={}" in overrides) == ("material" in axes)
         observed.append(document["archetype"])
         output.write_bytes(b"generated")
         record = output.with_suffix(".run.json")
@@ -113,3 +114,8 @@ def test_distribution_keeps_repository_evaluation_images():
 def test_distribution_rejects_jars_and_mojang_assets(name):
     with pytest.raises(ValueError, match="jarまたはMojang資産"):
         distribution.check_assets([name])
+
+
+def test_distribution_rejects_source_image_in_pack():
+    with pytest.raises(ValueError, match="配色パックに画像"):
+        distribution.check_assets(["mcblueprint/data/colorpack/photo.JPG"])

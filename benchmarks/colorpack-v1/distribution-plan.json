@@ -1,0 +1,8 @@
+{
+  "conditions": [
+    {"style": "medieval", "buildingType": "house", "biome": "plains",
+     "roles": ["wall_main", "floor"], "axes": ["color", "material"]},
+    {"style": "medieval", "buildingType": "tower", "biome": "plains",
+     "roles": ["wall_main", "floor"], "axes": ["color", "material"]}
+  ]
+}

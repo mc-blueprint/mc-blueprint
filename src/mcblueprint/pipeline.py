@@ -506,8 +506,6 @@ def _evaluate(window, blueprint, context, source, max_nodes, critic, density_fai
                             "repairPaths": ["config.palette.contrast",
                                             "config.palette.saturation"]})
     metrics["palette_relation"] = {"value": not bool(context.get("materialDiagnostics"))}
-    if not buildings and not context.get("materialDiagnostics"):
-        metrics["palette_relation"].update(value=None, status="n/a", reason="対象建物なし")
     if "colorpack" in context:
         checks = context["colorpack"]["relationChecks"]
         relation = {}
@@ -532,6 +530,8 @@ def _evaluate(window, blueprint, context, source, max_nodes, critic, density_fai
             "value": numerator / denominator if denominator else None,
             "numerator": numerator, "denominator": denominator, **relation,
         }
+    if not buildings and not context.get("materialDiagnostics"):
+        metrics["palette_relation"].update(value=None, status="n/a", reason="対象建物なし")
     for metric in ("decoration_density", "facade_mix"):
         if not metrics[metric]:
             reason = ("装飾指定Operationなし" if metric == "decoration_density" else
