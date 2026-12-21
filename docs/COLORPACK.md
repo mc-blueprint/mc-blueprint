@@ -7,7 +7,7 @@ color-statsが生成し、mc-blueprintが受け取る配色統計の契約。
 既存依存のjsonschemaで構造を検証し、Pythonで意味を検証する。依存の追加はない。
 
 makeは検証済み同梱パックをMaterializeへ渡し、生成・評価・再開へ接続する。
-実パックの同梱は別工程とし、Blueprint/BuildSpecの保存形式は変わらない。
+v1.0.0の実パックを同梱する。Blueprint/BuildSpecの保存形式は変わらない。
 未リリースの旧snake_case形式と `block_color` は受け付けず、移行処理も持たない。
 
 ## 版と公開語彙
@@ -141,8 +141,8 @@ palette_prior/material_prior/relation_rule/accent_rule、provenanceを持つ。
 `load_colorpack() -> LoadedColorPack | None` は同梱resourceだけを読み込む。
 `src/mcblueprint/data/lock.json` の `colorpack` はrepository・40桁commit・
 `packVersion`・`taxonomyVersion`・`vocabularyVersion` と、`sha256` object内の
-`pack`・`license`・`vocabulary` の各SHA-256を固定する。実パックとDATA_LICENSEは
-まだ同梱しないため、現行lockにcolorpack項目がなく関連ファイルもない場合はNoneとなる。
+`pack`・`license`・`vocabulary` の各SHA-256を固定する。パック、DATA_LICENSE、
+lockのcolorpack項目がすべて不在の場合だけNoneとなる。
 
 ロック対象は `data/colorpack/colorpack.json`、`data/colorpack/DATA_LICENSE`、
 `data/colorpack-vocabulary.json`。三つ全てが存在し、hashと各版がlockおよび相互に
@@ -197,6 +197,7 @@ Materializeの記録をそのまま使う。統計値を使用した結果の保
 `metrics.palette_relation` は適合数/適用可能数とpack/d28の内訳を持つ。
 無彩色によるdh除外は `excluded`、色欠損は `missing` として分ける。
 pack規則ゼロは `value: null, status: n/a`。D28適合をpack適合へ加算しない。
+建物も材質診断もない地形では、内訳を残したまま全体を理由付きのn/aとする。
 0.9は内部目標であり、個々の関係違反があれば品質FAILを維持する。
 
 `metrics.accent_area_ratio` はWeather後の非air coreの役割セルを建物root別に数える。
@@ -210,7 +211,40 @@ pack規則ゼロは `value: null, status: n/a`。D28適合をpack適合へ加算
 破損パックは計画・生成前に拒否し、既存成果を保持する。
 パック完全不在では従来のD28経路を使い、配色用のrun項目・評価項目を追加しない。
 
-## 統計受入れ実行器（#262）
+## 同梱した統計と帰属
+
+生成元は [mc-blueprint-color-stats の固定commit](https://github.com/mc-blueprint/mc-blueprint-color-stats/commit/99ee64865bb0cabbd6d11389d7d9d1a3fafb7d65)。
+snapshotは `91cba5552e39692ff0b88a8bfd700d9621c2c84f9a36aa6c37a14ae1f3f287d6`。
+[支持範囲](../benchmarks/colorpack-v1/support-report.json) は配布元の原本で、
+採用した役割・材質・有彩色の関係と、除外した観測を区別する。
+重複除外済み1,557入力、確定1,492被写体。D15適格な入力の内訳は
+CC BY 2.0が1,199件、PDMが358件で、SA・NCは含まない。
+[DATA_LICENSE](../src/mcblueprint/data/colorpack/DATA_LICENSE) に統計のMITライセンス、
+入力画像の帰属1,199件とデータセット注釈の帰属3件を収録した。画像・注釈に
+統計のMITライセンスは適用しない。インストール後は次の方法でも確認できる。
+
+```python
+from importlib.resources import files
+
+print(files("mcblueprint").joinpath("data/colorpack/DATA_LICENSE").read_text(encoding="utf-8"))
+```
+
+v1.0.0の分布はすべて `when: {}`。様式・建物・biome別の直接観測を意味しない。
+様式がResolveで設定する材質指定を解除し、パックの材質分布も使う場合は
+makeに `--set 'palette.materials={}'` を渡す。この指定は利用者の材質指定も置き換える。
+runの `colorpack.selectionSources` で各軸の `source` と採用した `when` を確認する。
+
+| 役割 | 色 | 材質 |
+|---|---|---|
+| wall_main | あり | brick、concrete、stone、wood |
+| floor | あり | stone、wood |
+| foundation、path、roof、wall_secondary | あり | 欠損 |
+| frame、trim、window_frame、accent | 未観測 | 欠損 |
+
+関係はwall_main→floor、wall_main→pathだけを採用。有彩色の直接支持を満たさない
+他の組は補完しない。accentRuleは0件で、D28の既定上限はpackの実測上限に数えない。
+
+## 統計受入れ実行器
 
 `scripts/evaluate_colorpack.py` は明示パスのパックと固定計画JSONを読み、
 全4版×schem/litematicの読戻しを行う。既存のparse_colorpack、Materialize、
@@ -238,7 +272,9 @@ synthetic=falseの正式実行では、seed集合0〜255、mix集合0/0.3、Weat
 全条件の支持一覧をレポートへ記録し、各系列の終了時に追記する。
 completed=trueになって初めて全系列の測定完了となる。
 対象は直接支持subjects>=10かつnEff>=10の役割。低支持・欠損・候補不足を別記する。
-色/材質のselectionSourcesがpackでなければ例外にし、D28へ戻った結果を測定しない。
+測定軸のselectionSourcesがpackでなければ例外にする。材質分布自体がない役割は
+計画の `colorOnly` に明記した場合だけ色を測定し、材質の欠損をexcludedに残す。
+この場合は様式候補全体へ投影し、材質率の判定は行わない。最終材質の面積比は記録する。
 採用whenと親分布の記録は各seedのselectionSourcesへ残す。
 
 条件のscopeを省略またはrolesにするとfull形状の役割単位Materializeプローブとなる。
@@ -266,10 +302,12 @@ rolesにはその建築が実際に使う役割を指定し、使わない役割
 人工パックは全値が架空なので数値ゲートの合否は問わない。
 レポートのgAcceptanceEvidenceは常にfalseで、単独でGの完成を宣言する資料にはしない。
 
-## 一時配布物の検証
+## 配布物の検証
 
 `scripts/verify_colorpack_distribution.py` は実リポジトリからhatchlingでsdistを作り、
-その全収録ファイルを一時領域へ展開した中だけにパック・DATA_LICENSE・lock項目を注入する。
+指定したパック・DATA_LICENSEと実sdistの内容およびlockを照合する。
+実データではリポジトリから直接wheelとsdistをビルドする。
+`--synthetic` の場合だけ一時展開先へ人工パック・DATA_LICENSE・lock項目を注入する。
 実作業ツリーのdata/lock.jsonや既定データを書き換えない。
 docs・tests・ignore規則を含む実際のbackend選択を使い、再ビルドしたsdistが元の収録範囲と
 注入した2ファイルの和に一致すること、必要ファイルの内容hashを検査する。
@@ -284,6 +322,7 @@ blockstatesを拒否する。評価画像をMojangの生テクスチャ・モデ
 pack使用と成果出力を確かめる。配布スモークの計画は統計用のseed/mix系列とは独立である。
 確認軸はaxes（color/materialの配列、既定color）で指定する。modernの既存プリセットは
 材質を明示指定するため、材質priorの使用確認が必要な条件だけmaterialも選ぶ。
+materialを検証するときは `palette.materials={}` で様式の材質指定を解除する。
 選択された役割・軸がpack以外へ戻った場合は失敗する。
 面積上限に掛けるaccentは固定計画と同じ1にし、makeの品質終了コード0を確認する。
 このスモークの成功を実データの統計的適合の合格とは扱わない。
@@ -308,19 +347,76 @@ outputは未使用の検証先を指定する。distribution.json、各導入環
 支持がなくても指定した条件・役割で確認できることを検証する。実パックでは支持範囲に
 合わせてパック・ライセンス・計画を差し替える。
 
-## #231に残る実パックの受入れ
+## v1.0.0の再現手順と結果（#231）
 
-1. C4〜C6の確定artifact・M3固定snapshotの支持範囲レポートを受領し、材質prior・accentの
-   観測由来、版、生成commit、snapshot/hashを照合する。D15に従いSA/NC等の除外・
-   DATA_LICENSE本文・帰属を確認する。fixtureの支持数で代用しない。
-2. 実パックとDATA_LICENSEをdata/colorpackへ同梱し、data/lock.jsonに生成元の確定commit、
-   pack/taxonomy/vocabulary版とpack/license/vocabularyのSHA-256を固定する。
-3. 支持のある全条件・役割と除外理由を計画へ記録し、パック/blockdata/engine/hashとともに
-   seed=0〜255の計画を生成前に確定する。synthetic=falseにし、上記実行器のpack/planを
-   差し替える。元統計・実現可能分布への未達と再選択トレードオフを残し、閾値で隠さない。
-4. 住宅/塔で実際に使う条件はscope=buildingで最終coreの同じ指標を測定し、make/build/resumeと
-   正規化配置の一致を確認する。上の役割プローブと配布smokeだけで統合適合を宣言しない。
-   未対応の地形等は役割単位の結果をHの接続試験へ引き継ぐ。
-5. 実データ入りのwheel/sdistでもクリーンなオフライン導入・make・同梱ファイルを確認し、
-   実パックの配布検証では--syntheticを外し、支持不足・候補不足・未解決の乖離をメインへ返す。
-   実配色の判定とG完了は#231で行う。
+Python 3.12、jsonschema 4.26.0、NumPy 2.5.5で検証した。
+上記のwheelhouseを用意してから次を実行する。並列数は環境に合わせて変更できる。
+正式計画は同じディレクトリの支持範囲レポートとパックをSHA-256で固定する。
+
+```powershell
+python scripts/evaluate_colorpack.py `
+  --pack src/mcblueprint/data/colorpack/colorpack.json `
+  --plan benchmarks/colorpack-v1/plan.json --jobs 12 `
+  --output benchmarks/.tmp/release-report.json `
+  --summary benchmarks/.tmp/results.json
+python scripts/verify_colorpack_distribution.py `
+  --pack src/mcblueprint/data/colorpack/colorpack.json `
+  --license src/mcblueprint/data/colorpack/DATA_LICENSE `
+  --plan benchmarks/colorpack-v1/distribution-plan.json `
+  --wheelhouse benchmarks/.tmp/colorpack-wheelhouse `
+  --venv-root ../.venv/offline --output benchmarks/.tmp/offline
+```
+
+[固定計画](../benchmarks/colorpack-v1/plan.json) はplainsでの中世様式の役割プローブ、
+現代様式の副壁プローブ、中世様式のtiny住宅・塔の4条件。
+中世様式では副壁のplaster候補がなく、全版で候補不足として記録した。
+現代様式の測定は別系列として残す。建築条件は住宅の壁・床・屋根と塔の壁・床を対象とする。
+地形・複数棟への適合はこの試験の対象外。
+
+[数値レポート](../benchmarks/colorpack-v1/results.json) は、実行前に記録したhashと
+条件、各系列の測定値、seed別記録の件数とSHA-256を保持する。個々の配置hashや
+選択元は `--output` のsamplesを参照する。全4版×4条件×mix 2値×Weather 2値で
+64系列、各256 seedの計16,384件。variation=1、contrast=saturation=0.5、accent=1、
+材質・色指定なし。各seedの再生成と両形式の正規化配置は全件一致した。
+
+**統計受入れは未達。** 以下は条件内の版・mix・Weatherを通じた中央値の色差範囲。
+元統計に対する上限は0.08、候補への投影に対する上限は0.03。小数第4位まで表示する。
+
+| 条件 | 役割 | 元統計との差 | 投影との差 |
+|---|---|---:|---:|
+| 中世プローブ | foundation | 0.0298 | 0.0285 |
+| 中世プローブ | path | 0.0247–0.0342 | 0.0287–0.0382 |
+| 中世プローブ | roof | 0.0225–0.0950 | 0.0125–0.1172 |
+| 中世プローブ | wall_main | 0.0870–0.0930 | 0.0123–0.0132 |
+| 中世プローブ | floor | 0.0391–0.0819 | 0.0094–0.0527 |
+| 現代プローブ | wall_secondary | 0.0199–0.0229 | 0–0.0084 |
+| 住宅 | wall_main | 0.0954–0.0983 | 0.0062–0.0110 |
+| 住宅 | floor | 0.0485–0.0911 | 0.0084–0.0555 |
+| 住宅 | roof | 0.1464–0.2178 | 0.1687–0.2421 |
+| 塔 | wall_main | 0.0915–0.0984 | 0.0062–0.0114 |
+| 塔 | floor | 0.0524–0.0913 | 0.0114–0.0555 |
+
+主壁の材質は中世様式の候補に条件付けるとbrick 75.62%、stone 24.38%。
+関係再選択の前後とも202/256と54/256で、許容差約8.05ポイント以内だった。
+床はwoodだけが共通し、前後とも256/256。最終材質面積比は各系列の
+`finalMaterialRatios` に記録した。材質分布のない役割には期待確率を置いていない。
+
+関係は適用44,432指標のうち43,134指標が適合した。無彩色のdh除外は4,720件。
+適用規則がある48系列の適合率は0.9348〜1.0000で、各系列の基準0.9を満たした。
+副壁単独の16系列は規則なし。明示アクセント上限違反は0件だが、規則自体がないため
+適合の証拠には使えない。材質欠損や候補不足を含む系列も総合合格には数えていない。
+
+主壁は元統計と投影自体の中央値が約0.0984離れ、候補の離散化だけで上限を超える。
+一方、住宅の屋根は元統計と投影の差が約0.06でも最終配置が投影から大きく外れる。
+mix=0でも差があり、混色だけでは説明できない。投影は用途面中央値への最近傍、
+実装は5分位点への距離に加えて主壁とのD28明度差を使って再選択する。
+追加で1.21.11の住宅、mix=0、Weather=0の初回候補と採用候補を比較した。
+屋根が初回のD28明度差に違反した90/256件すべてで階段材が変わり、残る166件では
+変わらなかった。元統計への中央値色差は初回0.0601、再選択後0.1969だった。
+次の検証では主壁の候補拡充と再選択時の目標色保持を別々に比較する。今回の閾値を緩和せず、
+Gの統計適合とHの実建築・地形の適合判定は保留する。
+
+配布検証ではwheelとsdistを別の新規venvへオフライン導入し、各16件
+（全4版×両形式×住宅・塔）のmakeで壁・床の色と材質にpackを使用した。
+実パックのmake・build・Blueprint再開の配置比較は
+`tests/test_colorpack_release.py` で同じ版・形式・建物種別を検査する。

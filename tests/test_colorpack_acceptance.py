@@ -70,6 +70,26 @@ def test_unsupported_pack_cannot_be_reported_as_passed(tmp_path):
     assert "passed" not in result
 
 
+def test_color_only_requires_missing_material_and_measures_supported_pairs(tmp_path):
+    pack = parse_colorpack((ROOT / "src/mcblueprint/data/colorpack/colorpack.json").read_text(
+        encoding="utf-8"))
+    case = json.loads((ROOT / "benchmarks/colorpack-v1/plan.json").read_bytes())["conditions"][0]
+    result = runner.measure(pack, case, "1.21.11", [0, 1], 0.3, 0.2, tmp_path)
+    assert not result["passed"]
+    assert result["roles"]["path"]["actualQuantiles"]
+    assert result["roles"]["path"]["materialRates"] == {}
+    assert result["samples"][0]["selectionSources"]["path"]["color"]["source"] == "pack"
+    assert result["samples"][0]["selectionSources"]["path"]["material"]["source"] == "d28"
+    assert {"role": "wall_secondary", "reason": "candidate_shortage",
+            "materials": ["plaster"]} in result["excluded"]
+    pairs = result["relations"]["pairs"]
+    assert set(pairs) == {"wall_main->floor", "wall_main->path"}
+    assert sum(p["denominator"] for p in pairs.values()) == result["relations"]["denominator"]
+    case["colorOnly"].append("wall_main")
+    with pytest.raises(ValueError, match="材質分布"):
+        runner.measure(pack, case, "1.21.11", [0], 0, 0, tmp_path)
+
+
 @pytest.mark.parametrize("kind", ["house", "tower"])
 def test_building_scope_measures_final_core(kind, tmp_path):
     pack = parse_colorpack((DATA / "acceptance.json").read_text(encoding="utf-8"))
@@ -144,10 +164,9 @@ def test_formal_plan_rejects_reduced_or_changed_series(key, value, tmp_path, mon
 
 
 def test_formal_plan_runs_exact_full_series(tmp_path, monkeypatch):
-    plan = json.loads((DATA / "acceptance-plan.json").read_bytes())
-    plan["synthetic"] = False
-    path = tmp_path / "plan.json"
-    path.write_text(json.dumps(plan), encoding="utf-8", newline="\n")
+    path = ROOT / "benchmarks/colorpack-v1/plan.json"
+    plan = json.loads(path.read_bytes())
+    assert not plan["synthetic"]
     observed = []
 
     def measure(pack, case, version, seeds, mix, age, work):
@@ -155,9 +174,11 @@ def test_formal_plan_runs_exact_full_series(tmp_path, monkeypatch):
         return {"passed": True}
 
     monkeypatch.setattr(runner, "measure", measure)
-    result = runner.evaluate(DATA / "acceptance.json", path, tmp_path / "report.json")
+    result = runner.evaluate(ROOT / "src/mcblueprint/data/colorpack/colorpack.json",
+                             path, tmp_path / "report.json")
     assert result["completed"]
-    assert len(observed) == 16
+    assert len(observed) == 16 * len(plan["conditions"])
+    assert all(row["status"] == "selected" for row in result["supportInventory"])
     assert all(seeds == list(range(256)) for _, seeds, _, _ in observed)
     assert {(mix, age) for _, _, mix, age in observed} == {(0, 0), (0, 0.2), (0.3, 0), (0.3, 0.2)}
 

@@ -1,4 +1,4 @@
-"""実sdistの一時コピーへ指定パックを注入し、配布物とオフラインmakeを検証する。"""
+"""配布物とオフラインmakeを検証する。人工パックだけ一時コピーへ注入する。"""
 
 from __future__ import annotations
 
@@ -47,9 +47,10 @@ for version in supported_versions():
                 "scale": "tiny", "seed": 0,
                 "config": {"preview": {"enabled": False}, "weathering": {"age": 0}},
             }), encoding="utf-8", newline="\\n")
-            result = make(source, output=source.with_suffix(f".{fmt}"),
-                          overrides=[f"output.format={fmt}", "assets.download=false",
-                                     "palette.accent=1"])
+            overrides = [f"output.format={fmt}", "assets.download=false", "palette.accent=1"]
+            if "material" in case.get("axes", []):
+                overrides.append("palette.materials={}")
+            result = make(source, output=source.with_suffix(f".{fmt}"), overrides=overrides)
             assert result.code == 0, result
             record = json.loads(result.record.read_bytes())
             assert record["colorpack"]["packSha256"] == pack.pack_sha256
@@ -96,6 +97,8 @@ def check_assets(names):
         )
         if path.suffix == ".jar" or mojang_asset:
             raise ValueError(f"配布物へjarまたはMojang資産が入りました: {name}")
+        if "colorpack" in parts and path.suffix in {".png", ".jpg", ".jpeg", ".webp"}:
+            raise ValueError(f"配色パックに画像が入りました: {name}")
 
 
 def verify(output, pack, license_path, wheelhouse, venv_root, synthetic, plan_path):
@@ -117,9 +120,13 @@ def verify(output, pack, license_path, wheelhouse, venv_root, synthetic, plan_pa
     smoke_plan.write_text(json.dumps(plan, ensure_ascii=False, indent=2) + "\n",
                           encoding="utf-8", newline="\n")
     data = stage / "src/mcblueprint/data"
-    (data / "colorpack").mkdir(exist_ok=True)
-    shutil.copy2(pack, data / "colorpack/colorpack.json")
-    shutil.copy2(license_path, data / "colorpack/DATA_LICENSE")
+    if synthetic:
+        (data / "colorpack").mkdir(exist_ok=True)
+        shutil.copy2(pack, data / "colorpack/colorpack.json")
+        shutil.copy2(license_path, data / "colorpack/DATA_LICENSE")
+    elif (pack.read_bytes() != (data / "colorpack/colorpack.json").read_bytes()
+          or license_path.read_bytes() != (data / "colorpack/DATA_LICENSE").read_bytes()):
+        raise ValueError("実sdistと指定パック・ライセンスが一致しません")
     raw = json.loads(pack.read_bytes())
     lock = json.loads((data / "lock.json").read_bytes())
     entry = {key: raw[key] for key in ("packVersion", "taxonomyVersion", "vocabularyVersion")}
@@ -128,11 +135,14 @@ def verify(output, pack, license_path, wheelhouse, venv_root, synthetic, plan_pa
                  sha256={key: hashlib.sha256((data.parent / name).read_bytes()).hexdigest()
                          for key, name in zip(("pack", "license", "vocabulary"), REQUIRED,
                                               strict=False)})
-    lock["colorpack"] = entry
-    (data / "lock.json").write_text(json.dumps(lock, ensure_ascii=False, indent=2) + "\n",
-                                   encoding="utf-8", newline="\n")
+    if synthetic:
+        lock["colorpack"] = entry
+        (data / "lock.json").write_text(json.dumps(lock, ensure_ascii=False, indent=2) + "\n",
+                                       encoding="utf-8", newline="\n")
+    elif lock.get("colorpack") != entry:
+        raise ValueError("実sdistのcolorpack固定情報が一致しません")
     run([sys.executable, "-m", "build", "--sdist", "--wheel", "--outdir", output / "dist"],
-        stage, env)
+        stage if synthetic else ROOT, env)
     artifacts = []
     for archive in sorted((output / "dist").iterdir()):
         if archive.suffix == ".whl":

@@ -1,0 +1,413 @@
+{
+  "adopted": {
+    "accent_rules": 0,
+    "material_roles": [
+      "floor",
+      "wall_main"
+    ],
+    "palette_roles": [
+      "floor",
+      "foundation",
+      "path",
+      "roof",
+      "wall_main",
+      "wall_secondary"
+    ],
+    "relation_pairs": [
+      "wall_main->floor",
+      "wall_main->path"
+    ],
+    "role_materials": {
+      "floor:stone": {
+        "n": 15,
+        "nEff": 15.0,
+        "ratio": 0.51724138,
+        "subjects": 15
+      },
+      "floor:wood": {
+        "n": 14,
+        "nEff": 14.0,
+        "ratio": 0.48275862,
+        "subjects": 14
+      },
+      "wall_main:brick": {
+        "n": 69,
+        "nEff": 65.219178,
+        "ratio": 0.19806597,
+        "subjects": 67
+      },
+      "wall_main:concrete": {
+        "n": 192,
+        "nEff": 182.49505,
+        "ratio": 0.61673133,
+        "subjects": 187
+      },
+      "wall_main:stone": {
+        "n": 20,
+        "nEff": 20.0,
+        "ratio": 0.06384166,
+        "subjects": 20
+      },
+      "wall_main:wood": {
+        "n": 37,
+        "nEff": 37.0,
+        "ratio": 0.12136104,
+        "subjects": 37
+      }
+    }
+  },
+  "attributions_count": 1202,
+  "generator": {
+    "commit": "99ee64865bb0cabbd6d11389d7d9d1a3fafb7d65",
+    "repository": "https://github.com/mc-blueprint/mc-blueprint-color-stats"
+  },
+  "inputs": 1557,
+  "licenses": {
+    "cc-by-2.0": 1199,
+    "cc-by-4.0": 0,
+    "pdm": 358
+  },
+  "packVersion": "1.0.0",
+  "snapshot_id": "91cba5552e39692ff0b88a8bfd700d9621c2c84f9a36aa6c37a14ae1f3f287d6",
+  "subjects": 1492,
+  "support_report": {
+    "relations": {
+      "floor->path": {
+        "achromatic_excluded": 12,
+        "chromatic_gate_passed": false,
+        "chromatic_n": 5,
+        "chromatic_nEff": 5.0,
+        "chromatic_subjects": 5,
+        "gate_passed": true,
+        "has_dh": true,
+        "n": 17,
+        "nEff": 17.0,
+        "one_to_many_excluded": 0,
+        "subjects": 17
+      },
+      "foundation->floor": {
+        "achromatic_excluded": 4,
+        "chromatic_gate_passed": false,
+        "chromatic_n": 2,
+        "chromatic_nEff": 2.0,
+        "chromatic_subjects": 2,
+        "gate_passed": false,
+        "has_dh": true,
+        "n": 6,
+        "nEff": 6.0,
+        "one_to_many_excluded": 0,
+        "subjects": 6
+      },
+      "foundation->path": {
+        "achromatic_excluded": 11,
+        "chromatic_gate_passed": false,
+        "chromatic_n": 3,
+        "chromatic_nEff": 3.0,
+        "chromatic_subjects": 3,
+        "gate_passed": true,
+        "has_dh": true,
+        "n": 14,
+        "nEff": 12.25,
+        "one_to_many_excluded": 0,
+        "subjects": 13
+      },
+      "foundation->roof": {
+        "achromatic_excluded": 2,
+        "chromatic_gate_passed": false,
+        "chromatic_n": 0,
+        "chromatic_nEff": 0.0,
+        "chromatic_subjects": 0,
+        "gate_passed": false,
+        "has_dh": false,
+        "n": 2,
+        "nEff": 2.0,
+        "one_to_many_excluded": 0,
+        "subjects": 2
+      },
+      "foundation->wall_main": {
+        "achromatic_excluded": 9,
+        "chromatic_gate_passed": false,
+        "chromatic_n": 3,
+        "chromatic_nEff": 3.0,
+        "chromatic_subjects": 3,
+        "gate_passed": true,
+        "has_dh": true,
+        "n": 12,
+        "nEff": 12.0,
+        "one_to_many_excluded": 0,
+        "subjects": 12
+      },
+      "foundation->wall_secondary": {
+        "achromatic_excluded": 1,
+        "chromatic_gate_passed": false,
+        "chromatic_n": 0,
+        "chromatic_nEff": 0.0,
+        "chromatic_subjects": 0,
+        "gate_passed": false,
+        "has_dh": false,
+        "n": 1,
+        "nEff": 1.0,
+        "one_to_many_excluded": 0,
+        "subjects": 1
+      },
+      "roof->floor": {
+        "achromatic_excluded": 2,
+        "chromatic_gate_passed": false,
+        "chromatic_n": 0,
+        "chromatic_nEff": 0.0,
+        "chromatic_subjects": 0,
+        "gate_passed": false,
+        "has_dh": false,
+        "n": 2,
+        "nEff": 2.0,
+        "one_to_many_excluded": 0,
+        "subjects": 2
+      },
+      "roof->path": {
+        "achromatic_excluded": 35,
+        "chromatic_gate_passed": false,
+        "chromatic_n": 0,
+        "chromatic_nEff": 0.0,
+        "chromatic_subjects": 0,
+        "gate_passed": true,
+        "has_dh": false,
+        "n": 35,
+        "nEff": 35.0,
+        "one_to_many_excluded": 0,
+        "subjects": 35
+      },
+      "wall_main->floor": {
+        "achromatic_excluded": 30,
+        "chromatic_gate_passed": true,
+        "chromatic_n": 17,
+        "chromatic_nEff": 17.0,
+        "chromatic_subjects": 17,
+        "gate_passed": true,
+        "has_dh": true,
+        "n": 47,
+        "nEff": 47.0,
+        "one_to_many_excluded": 0,
+        "subjects": 47
+      },
+      "wall_main->path": {
+        "achromatic_excluded": 91,
+        "chromatic_gate_passed": true,
+        "chromatic_n": 23,
+        "chromatic_nEff": 23.0,
+        "chromatic_subjects": 23,
+        "gate_passed": true,
+        "has_dh": true,
+        "n": 114,
+        "nEff": 110.135593,
+        "one_to_many_excluded": 0,
+        "subjects": 112
+      },
+      "wall_main->roof": {
+        "achromatic_excluded": 25,
+        "chromatic_gate_passed": false,
+        "chromatic_n": 3,
+        "chromatic_nEff": 3.0,
+        "chromatic_subjects": 3,
+        "gate_passed": true,
+        "has_dh": true,
+        "n": 28,
+        "nEff": 28.0,
+        "one_to_many_excluded": 0,
+        "subjects": 28
+      },
+      "wall_main->wall_secondary": {
+        "achromatic_excluded": 9,
+        "chromatic_gate_passed": false,
+        "chromatic_n": 5,
+        "chromatic_nEff": 5.0,
+        "chromatic_subjects": 5,
+        "gate_passed": true,
+        "has_dh": true,
+        "n": 14,
+        "nEff": 14.0,
+        "one_to_many_excluded": 0,
+        "subjects": 14
+      },
+      "wall_secondary->floor": {
+        "achromatic_excluded": 4,
+        "chromatic_gate_passed": false,
+        "chromatic_n": 1,
+        "chromatic_nEff": 1.0,
+        "chromatic_subjects": 1,
+        "gate_passed": false,
+        "has_dh": true,
+        "n": 5,
+        "nEff": 5.0,
+        "one_to_many_excluded": 0,
+        "subjects": 5
+      },
+      "wall_secondary->path": {
+        "achromatic_excluded": 6,
+        "chromatic_gate_passed": false,
+        "chromatic_n": 1,
+        "chromatic_nEff": 1.0,
+        "chromatic_subjects": 1,
+        "gate_passed": false,
+        "has_dh": true,
+        "n": 7,
+        "nEff": 7.0,
+        "one_to_many_excluded": 0,
+        "subjects": 7
+      },
+      "wall_secondary->roof": {
+        "achromatic_excluded": 2,
+        "chromatic_gate_passed": false,
+        "chromatic_n": 0,
+        "chromatic_nEff": 0.0,
+        "chromatic_subjects": 0,
+        "gate_passed": false,
+        "has_dh": false,
+        "n": 2,
+        "nEff": 2.0,
+        "one_to_many_excluded": 0,
+        "subjects": 2
+      }
+    },
+    "role_materials": {
+      "floor:stone": {
+        "gate_passed": true,
+        "n": 15,
+        "nEff": 15.0,
+        "ratio": 0.51724138,
+        "subjects": 15
+      },
+      "floor:wood": {
+        "gate_passed": true,
+        "n": 14,
+        "nEff": 14.0,
+        "ratio": 0.48275862,
+        "subjects": 14
+      },
+      "wall_main:brick": {
+        "gate_passed": true,
+        "n": 69,
+        "nEff": 65.219178,
+        "ratio": 0.19806597,
+        "subjects": 67
+      },
+      "wall_main:concrete": {
+        "gate_passed": true,
+        "n": 192,
+        "nEff": 182.49505,
+        "ratio": 0.61673133,
+        "subjects": 187
+      },
+      "wall_main:stone": {
+        "gate_passed": true,
+        "n": 20,
+        "nEff": 20.0,
+        "ratio": 0.06384166,
+        "subjects": 20
+      },
+      "wall_main:wood": {
+        "gate_passed": true,
+        "n": 37,
+        "nEff": 37.0,
+        "ratio": 0.12136104,
+        "subjects": 37
+      }
+    },
+    "roles": {
+      "accent": {
+        "gate_passed": false,
+        "n": 0,
+        "nEff": 0.0,
+        "subjects": 0,
+        "supported": false
+      },
+      "floor": {
+        "gate_passed": true,
+        "n": 98,
+        "nEff": 96.04,
+        "subjects": 97,
+        "supported": true
+      },
+      "foundation": {
+        "gate_passed": true,
+        "n": 30,
+        "nEff": 28.125,
+        "subjects": 29,
+        "supported": true
+      },
+      "frame": {
+        "gate_passed": false,
+        "n": 0,
+        "nEff": 0.0,
+        "subjects": 0,
+        "supported": false
+      },
+      "path": {
+        "gate_passed": true,
+        "n": 498,
+        "nEff": 429.072664,
+        "subjects": 469,
+        "supported": true
+      },
+      "roof": {
+        "gate_passed": true,
+        "n": 73,
+        "nEff": 71.053333,
+        "subjects": 72,
+        "supported": true
+      },
+      "trim": {
+        "gate_passed": false,
+        "n": 0,
+        "nEff": 0.0,
+        "subjects": 0,
+        "supported": false
+      },
+      "wall_main": {
+        "gate_passed": true,
+        "n": 355,
+        "nEff": 337.868633,
+        "subjects": 346,
+        "supported": true
+      },
+      "wall_secondary": {
+        "gate_passed": true,
+        "n": 30,
+        "nEff": 28.125,
+        "subjects": 29,
+        "supported": true
+      },
+      "window_frame": {
+        "gate_passed": false,
+        "n": 0,
+        "nEff": 0.0,
+        "subjects": 0,
+        "supported": false
+      }
+    },
+    "snapshot_counts": {
+      "analysis_eligible": 1557,
+      "assets": 1557,
+      "assets_rows": 1557,
+      "confirmed_subjects": 1492,
+      "groups_eligible": 2255,
+      "groups_rows": 2255,
+      "observations_eligible": 12610,
+      "observations_rows": 26495,
+      "provenance_rows": 1557,
+      "regions_rows": 3742,
+      "relations_eligible": 1461,
+      "relations_rows": 4027,
+      "representatives": 1557,
+      "rights_eligible": 1557,
+      "runs_rows": 4671,
+      "sha_distinct": 1557
+    },
+    "snapshot_exclusions": {},
+    "thresholds": {
+      "min_n_eff": 10.0,
+      "min_subjects": 10
+    }
+  },
+  "taxonomyVersion": "0.1.0",
+  "vocabularyVersion": "1.0.0"
+}

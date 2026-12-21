@@ -170,6 +170,8 @@ def test_terrain_without_arch_has_reasoned_na(tmp_path):
                    "decoration_density", "facade_mix", "walkability", "palette_relation"):
         assert metrics[metric]["status"] == "n/a"
         assert metrics[metric]["reason"]
+    for origin in ("pack", "d28"):
+        assert metrics["palette_relation"][origin]["denominator"] == 0
 
 
 def test_building_missing_plan_still_fails(tmp_path):

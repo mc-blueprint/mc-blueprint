@@ -9,7 +9,10 @@ import json
 import math
 import tempfile
 from collections import Counter, defaultdict
+from concurrent.futures import ProcessPoolExecutor
+from contextlib import nullcontext
 from importlib.resources import files
+from itertools import product
 from pathlib import Path
 
 import numpy as np
@@ -68,10 +71,10 @@ def candidates(data, role, materials, biome):
     return result
 
 
-def require_pack(result, roles):
-    """対象役割の色・材質がD28等へ戻った場合に実行を拒否する。"""
+def require_pack(result, roles, color_only=()):
+    """計画にある各測定軸でpackの実使用を要求する。"""
     for role in roles:
-        for axis in ("color", "material"):
+        for axis in (("color",) if role in color_only else ("color", "material")):
             source = result.selection_sources.get(role, {}).get(axis, {})
             if source.get("source") != "pack":
                 raise ValueError(f"{role}.{axis}: pack未使用: {source}")
@@ -113,7 +116,7 @@ def select(pack, case, version, roles, settings, age, seed, work):
                              seed=seed, palette=settings, colorpack=pack,
                              building_type=case["buildingType"])
         generation = {"mode": GENERATION, "config": config, "groundHeight": 0}
-    require_pack(result, roles)
+    require_pack(result, roles, case.get("colorOnly", ()))
     return result, generation
 
 
@@ -177,6 +180,18 @@ def measure(pack, case, version, seeds, mix, age, work):
         choices = style["roles"].get(role, [])
         choices = choices if isinstance(choices, list) else [choices]
         pool = candidates(data, role, choices, case["biome"])
+        if not pool:
+            exclusions.append({"role": role, "reason": "candidate_shortage",
+                               "materials": choices})
+            continue
+        if role in case.get("colorOnly", ()):
+            if lookup(pack.material_prior, chain, role)[0] is not None:
+                raise ValueError(f"{role}: 材質分布があるため色だけの測定はできません")
+            exclusions.append({"role": role, "axis": "material",
+                               "reason": "material_prior_missing"})
+            priors[role] = {}
+            pools[role], distributions[role] = pool, distribution
+            continue
         # 実装と同じ条件探索。候補不足も別記し、支持のある親分布を補造しない。
         _, material_source = material_choice(pack.material_prior, chain, role, choices, 0)
         if material_source["source"] != "pack":
@@ -207,12 +222,13 @@ def measure(pack, case, version, seeds, mix, age, work):
         for role in roles:
             material, _ = material_choice(pack.material_prior, chain, role,
                                           list(priors[role]), seed)
-            before[role][material] += 1
-            after[role][data.get(next(iter(result.roles[role].values())).id).material] += 1
+            if material is not None:
+                before[role][material] += 1
+                after[role][data.get(next(iter(result.roles[role].values())).id).material] += 1
             target = sample_target(distributions[role], settings, seed, role)
             targets[role].append(target)
             available = [(name, color) for name, (m, color) in pools[role].items()
-                         if m == material and set(result.roles[role]) <= (
+                         if (material is None or m == material) and set(result.roles[role]) <= (
                              {"full"} | set(data.families.get(data.get(name).family, {})))]
             if available:
                 _, color = min(available, key=lambda item: (
@@ -304,15 +320,13 @@ def measure(pack, case, version, seeds, mix, age, work):
             and projected_distance is not None and projected_distance <= GATES["projectedDistance"]
             and all(r["passed"] for r in rates.values()),
         }
-    applied = [c for c in checks if c["applied"]]
-    numerator = sum(c["minimum"] <= c["actual"] <= c["maximum"] for c in applied)
-    rate = numerator / len(applied) if applied else None
-    relations = {"numerator": numerator, "denominator": len(applied), "rate": rate,
-                 "excluded": dict(Counter(c["reason"] for c in checks if not c["applied"])),
-                 "noRuleSamples": len(seeds) if not checks else 0,
-                 "deltaQuantiles": {metric: summarize([c["actual"] for c in applied
-                                                        if c["metric"] == metric])
-                                    for metric in ("dL", "dC", "dh")}}
+    relations = relation_summary(checks)
+    rate = relations["rate"]
+    relations["noRuleSamples"] = len(seeds) if not checks else 0
+    pairs = defaultdict(list)
+    for check in checks:
+        pairs["->".join(check["pair"])].append(check)
+    relations["pairs"] = {pair: relation_summary(group) for pair, group in pairs.items()}
     return {"scope": case.get("scope", "roles"), "roles": reports,
             "excluded": exclusions, "missing": dict(missing), "relations": relations,
             "accentViolations": accent_violations, "deterministic": repeated,
@@ -321,6 +335,17 @@ def measure(pack, case, version, seeds, mix, age, work):
             and all(e["reason"] == "missing_or_insufficient_direct_support" for e in exclusions)
             and (rate is None or rate >= GATES["relationRate"]) and not accent_violations
             and repeated and format_matches}
+
+
+def relation_summary(checks):
+    applied = [c for c in checks if c["applied"]]
+    numerator = sum(c["minimum"] <= c["actual"] <= c["maximum"] for c in applied)
+    return {"numerator": numerator, "denominator": len(applied),
+            "rate": numerator / len(applied) if applied else None,
+            "excluded": dict(Counter(c["reason"] for c in checks if not c["applied"])),
+            "deltaQuantiles": {metric: summarize([c["actual"] for c in applied
+                                                  if c["metric"] == metric])
+                               for metric in ("dL", "dC", "dh")}}
 
 
 def validate_plan(plan):
@@ -345,16 +370,24 @@ def validate_plan(plan):
             raise ValueError("正式系列のweatherAgeは0と既定値0.2に固定してください")
 
 
-def evaluate(pack_path, plan_path, output):
+def measure_series(job):
+    raw, version, case, seeds, mix, age = job
+    with tempfile.TemporaryDirectory(prefix="colorpack-") as directory:
+        result = measure(parse_colorpack(raw), case, version, seeds, mix, age, Path(directory))
+    return {"version": version, "condition": case, "mix": mix, "weatherAge": age, **result}
+
+
+def evaluate(pack_path, plan_path, output, jobs=1):
     plan = json.loads(plan_path.read_bytes())
     validate_plan(plan)
-    pack = parse_colorpack(pack_path.read_text(encoding="utf-8"))
+    raw = pack_path.read_text(encoding="utf-8")
+    pack = parse_colorpack(raw)
     seeds = plan["seeds"]
     data = files("mcblueprint").joinpath("data")
     lock = json.loads(data.joinpath("lock.json").read_bytes())
     report = {"method": "colorpack-acceptance-v1", "synthetic": plan["synthetic"],
               "gAcceptanceEvidence": False, "completed": False,
-              "pack": {"path": str(pack_path.resolve()),
+              "pack": {"path": pack_path.name,
               "sha256": digest(pack_path.read_bytes())}, "plan": plan,
               "planSha256": digest(plan_path.read_bytes()), "gates": GATES,
               "supportInventory": support_inventory(pack, plan),
@@ -367,19 +400,23 @@ def evaluate(pack_path, plan_path, output):
               "runnerSha256": digest(Path(__file__).read_bytes()), "results": []}
     if report["blockdataActualSha256"] != lock["blockdata"]["sha256"]:
         raise ValueError("blockdataの実内容がlockと一致しません")
+    if not plan["synthetic"]:
+        if report["pack"]["sha256"] != plan["packSha256"] or (
+                report["pack"]["sha256"] != lock["colorpack"]["sha256"]["pack"]):
+            raise ValueError("固定計画とパックが一致しません")
+        support = plan_path.with_name("support-report.json")
+        if digest(support.read_bytes()) != plan["supportReportSha256"]:
+            raise ValueError("固定計画と支持範囲が一致しません")
     # 固定計画を生成前に保存する。結果で閾値や対象を変更しない。
     write_json(output, report)
-    with tempfile.TemporaryDirectory(prefix="colorpack-") as directory:
-        for version in supported_versions():
-            for case in plan["conditions"]:
-                for mix in plan["mix"]:
-                    for age in plan["weatherAge"]:
-                        result = measure(pack, case, version, seeds, mix, age, Path(directory))
-                        report["results"].append({"version": version, "condition": case,
-                                                  "mix": mix, "weatherAge": age, **result})
-                        write_json(output, report)
-                        print(f"{version} {case['style']} mix={mix} age={age}: 記録済み",
-                              flush=True)
+    series = product([raw], supported_versions(), plan["conditions"], [seeds],
+                     plan["mix"], plan["weatherAge"])
+    with (ProcessPoolExecutor(max_workers=jobs) if jobs > 1 else nullcontext()) as pool:
+        run_series = pool.map if pool else map
+        for result in run_series(measure_series, series):
+            report["results"].append(result)
+            write_json(output, report)
+            print(f"{len(report['results'])}系列を記録済み", flush=True)
     report["completed"] = True
     write_json(output, report)
     return report
@@ -390,5 +427,13 @@ if __name__ == "__main__":
     parser.add_argument("--pack", type=Path, required=True)
     parser.add_argument("--plan", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--jobs", type=int, default=1, help="並列測定する系列数")
+    parser.add_argument("--summary", type=Path, help="seed別記録を除いた共有用レポート")
     args = parser.parse_args()
-    evaluate(args.pack, args.plan, args.output)
+    report = evaluate(args.pack, args.plan, args.output, args.jobs)
+    if args.summary:
+        for row in report["results"]:
+            samples = row.pop("samples", [])
+            row["sampleCount"] = len(samples)
+            row["samplesSha256"] = digest(json.dumps(samples, sort_keys=True).encode())
+        write_json(args.summary, report)
