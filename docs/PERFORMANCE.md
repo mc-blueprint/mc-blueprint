@@ -1,5 +1,34 @@
 # 性能測定
 
+## H14 NFR2/NFR3 基準端末再測定（Issue #279）
+
+Issue #244 の基準端末測定で未達だった NFR2 medium 3 条件に対し、次の 3 最適化を適用して
+同一仕様の Linux 計算 VM（AMD EPYC 7B13 4 物理コア / 8 論理 CPU、物理メモリ約 7.75 GiB、
+Swap 0 B、Ubuntu 24.04.5 LTS、Python 3.12.3）上で全 28 条件×3 反復を完全直列で再測定した。
+
+- **スキーマ検証の静的展開と型別ディスパッチ**（`validator.py` / `config.py`）: 正本 JSON Schema は変更せず、検証用スキーマコピーの `$dynamicRef`・非再帰 `$ref` を静的展開し、34 種の Operation 型別サブ Validator とスキーマ導出の軽量プリチェッカーを `@cache` 保持。非 `dict`・`type` 欠落・未知 `type` は元の `#/$defs/operation` Validator にフォールバックしてエラー内容・順序を 100% 維持。
+- **BFS 経路探索の枝刈り・遅延診断と `_SpoolWindow` キャッシュ改善**（`traversal.py` / `pipeline.py`）: `_Walker` 内部座標を整数タプル化しパレット単位でブロック種別・階段 `facing` を事前分類。探索中は `TraversalIssue` 生成を抑止し、未到達時のみ訪問済み境界から従来と同一順で診断を構築。`_Walker.stands` を LRU 化し、評価用 `_SpoolWindow` の `max_rows` 上限を `128` → `4096`（予算 `budget // 8` 内）へ引き上げ。
+- **出典棟解決の再利用と初回計画の再利用**（`scene.py` / `pipeline.py`）: `capture_sources` 開始時に `plan_buildings` を一度だけ実行して `attr.element` の解決結果をキャッシュし、`make` の `resume is None` 時に `Resolve` 段の `plan_buildspec` 結果を `Site/Massing/Detail` 段で再利用。
+
+```bash
+python -X utf8 scripts/evaluate_nfr_244.py --suite nfr --repetitions 3 \
+  --record evaluation/records/nfr-279-gce.json --work benchmarks/.tmp/issue-279-nfr
+```
+
+全 28 条件×3 反復（84 試行）が終了コード 0 で品質合格し、反復間の 4 種 hash は全件一致した。
+既存の [nfr-244-gce.json](../evaluation/records/nfr-244-gce.json) とも全 28 条件で
+`placement_sha256`・`metrics_sha256` が完全一致した（`structuredDiagnostics`・`scene` の 2 種は
+入力 `spec.yaml` の絶対パスを含むため作業ディレクトリ差によりハッシュが異なるが、同一パスでの前後比較で 4 種完全一致を確認済み）。
+全表・段別時間は [nfr-279-gce.md](../evaluation/records/nfr-279-gce.md)、生値は
+[nfr-279-gce.json](../evaluation/records/nfr-279-gce.json) を参照。
+
+| 区分 | 閾値 | Issue #244（変更前） | Issue #279（変更後） | 判定 |
+| --- | --- | --- | --- | --- |
+| NFR3（全 28 条件） | ピーク RSS ≤ 2 GiB | H12 最大 176.6 MiB / 全体最大 252.1 MiB | H12 最大 **173.8 MiB** / 全体最大 **248.5 MiB** | **合格** |
+| NFR2 huge（H12 全 12 条件） | 中央値 ≤ 120.0 秒 | 58.158 〜 93.725 秒（12/12） | 58.397 〜 **82.850 秒**（12/12） | **合格** |
+| NFR2 medium（H12 全 12 条件） | 中央値 ≤ 10.0 秒 | 10/12（`castle` 14.959 秒、`town` 16.266 秒） | **12/12**（`castle` **7.535 秒**、`town` **6.392 秒**） | **合格** |
+| NFR2 medium（H01 対照） | 中央値 ≤ 10.0 秒 | `house` 4.707 秒、`tower` 18.070 秒 | `house` **3.456 秒**、`tower` **8.209 秒** | **合格** |
+
 ## H14 NFR2/NFR3 基準端末測定（Issue #244）
 
 G 確定配色パック v1.0.0・語彙・lock と H 確定 patterns を固定した commit `46b5e6f` で、

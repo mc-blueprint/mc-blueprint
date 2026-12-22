@@ -249,3 +249,68 @@ def test_known_detour_can_avoid_transition_head_obstacle(ceiling: str, reverse: 
     result = check_route(volume, start, end, VERSION)
     assert result.status == "reachable"
     assert Vec3(1, 2, 1) in result.path
+
+
+def _to_spool_window(tmp_path: Path, volume: BlockVolume):
+    from mcblueprint.exporters._spool import RegionSpool
+    from mcblueprint.generator import GeneratedRegion
+    from mcblueprint.pipeline import _SpoolWindow
+    from mcblueprint.volume import RegionVolume
+
+    bounds = volume.bounds()
+    assert bounds is not None
+    region_vol = RegionVolume(bounds)
+    for pos, state in volume:
+        region_vol.set(pos, state)
+    spool = RegionSpool(tmp_path / "cells", bounds)
+    spool.write([GeneratedRegion(bounds, region_vol)])
+    stream = spool.path.open("rb")
+    return _SpoolWindow(spool, stream, max_rows=64), stream
+
+
+@pytest.mark.parametrize(
+    "case",
+    ["reachable-stairs", "blocked-low-ceiling", "blocked-reverse-stairs", "unsupported-fence"],
+)
+def test_spool_window_matches_block_volume_path_and_issues(
+    tmp_path: Path, case: str
+) -> None:
+    volume, op = generated()
+    if case == "blocked-low-ceiling":
+        volume.set(Vec3(1, 3, 2), B("stone"))
+    elif case == "blocked-reverse-stairs":
+        for i in range(4):
+            volume.set(Vec3(1, 1 + i, 2 + i), B("oak_stairs[facing=north]"))
+    elif case == "unsupported-fence":
+        volume.set(Vec3(1, 3, 2), B("oak_fence"))
+    start, end = op.layout.arrivals[0], op.layout.arrivals[1]
+    expected = check_route(volume, start, end, VERSION)
+    window, stream = _to_spool_window(tmp_path, volume)
+    try:
+        actual = check_route(window, start, end, VERSION)
+    finally:
+        stream.close()
+    assert actual == expected
+    if case == "reachable-stairs":
+        assert actual.status == "reachable"
+        assert actual.path[0] == start and actual.path[-1] == end
+    elif case == "unsupported-fence":
+        assert actual.status == "unsupported"
+        assert actual.issues
+    else:
+        assert actual.status == "blocked"
+        assert actual.issues
+
+
+def test_spool_window_max_nodes_raises_blueprint_error(tmp_path: Path) -> None:
+    from mcblueprint.errors import BlueprintError
+
+    volume = BlockVolume()
+    for x in range(8):
+        volume.set(Vec3(x, 0, 0), B("stone"))
+    window, stream = _to_spool_window(tmp_path, volume)
+    try:
+        with pytest.raises(BlueprintError, match="max_memory_mb"):
+            check_route(window, Vec3(0, 1, 0), Vec3(7, 1, 0), VERSION, max_nodes=1)
+    finally:
+        stream.close()

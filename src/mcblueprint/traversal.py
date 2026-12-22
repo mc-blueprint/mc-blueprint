@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections import deque
+from collections import OrderedDict, deque
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from typing import Literal
@@ -33,6 +33,7 @@ DOORS = frozenset({
 })
 DIRECTIONS = (("north", Vec3(0, 0, -1)), ("east", Vec3(1, 0, 0)),
               ("south", Vec3(0, 0, 1)), ("west", Vec3(-1, 0, 0)))
+DIRECTIONS_XYZ = (("north", 0, -1), ("east", 1, 0), ("south", 0, 1), ("west", -1, 0))
 OPPOSITE = {"north": "south", "south": "north", "east": "west", "west": "east"}
 UP = Vec3(0, 1, 0)
 
@@ -75,10 +76,60 @@ class _Walker:
         self.blocks = blockdata.load_block_data(minecraft_version)
         bounds = volume.bounds()
         self.bounds = AABB(bounds.min + UP, bounds.max + UP) if bounds is not None else None
+        if bounds is not None:
+            self._min_x, self._min_y, self._min_z = bounds.min.x, bounds.min.y + 1, bounds.min.z
+            self._max_x, self._max_y, self._max_z = bounds.max.x, bounds.max.y + 1, bounds.max.z
+        else:
+            self._min_x = self._min_y = self._min_z = 0
+            self._max_x = self._max_y = self._max_z = -1
         self.kinds: dict[BlockState | None, str] = {}
-        self.stands: dict[Vec3, TraversalIssue | None] = {}
+        self.stands: OrderedDict[tuple[int, int, int], bool] = OrderedDict()
         self.cache_limit = 4096 if max_nodes is None else min(16384, max_nodes // 8)
         self.facings: dict[BlockState, str | None] = {}
+        self._door_props: dict[
+            BlockState, tuple[str | None, str | None, str | None, str | None]
+        ] = {}
+
+        if hasattr(volume, "get_index_xyz") and hasattr(volume, "spool"):
+            self._has_spool_index = True
+            self._get_index_xyz = volume.get_index_xyz
+            self._get_xyz = volume.get_xyz
+            palette = volume.spool.palette
+            self._palette_states = palette
+            self._palette_kinds = [self.kind(state) for state in palette]
+            self._palette_facings: list[str | None] = [
+                self._state_facing(state) if kind == "stairs" else None
+                for state, kind in zip(palette, self._palette_kinds, strict=True)
+            ]
+        else:
+            self._has_spool_index = False
+            self._get_xyz = (
+                volume.get_xyz
+                if hasattr(volume, "get_xyz")
+                else (lambda x, y, z: volume.get(Vec3(x, y, z)))
+            )
+
+    def _state_facing(self, state: BlockState | None) -> str | None:
+        if state is None:
+            return None
+        if state not in self.facings:
+            self.facings[state] = self.blocks.complete(state).get("facing")
+        return self.facings[state]
+
+    def _get_door_props(
+        self, state: BlockState
+    ) -> tuple[str | None, str | None, str | None, str | None]:
+        props = self._door_props.get(state)
+        if props is None:
+            complete = self.blocks.complete(state)
+            props = (
+                complete.get("half"),
+                complete.get("facing"),
+                complete.get("hinge"),
+                complete.get("open"),
+            )
+            self._door_props[state] = props
+        return props
 
     def kind(self, state: BlockState | None) -> str:
         if state in self.kinds:
@@ -109,125 +160,232 @@ class _Walker:
         self.kinds[state] = kind
         return kind
 
-    def issue(self, pos: Vec3, reason: str) -> TraversalIssue:
-        state = self.volume.get(pos)
-        return TraversalIssue(pos, reason, state.to_string() if state else None)
+    def _kind_xyz(self, x: int, y: int, z: int) -> str:
+        if self._has_spool_index:
+            return self._palette_kinds[self._get_index_xyz(x, y, z)]
+        return self.kind(self._get_xyz(x, y, z))
 
-    def door_issue(self, pos: Vec3, state: BlockState) -> TraversalIssue | None:
-        complete = self.blocks.complete(state)
-        other_pos = pos + (UP if complete.get("half") == "lower" else -UP)
-        other = self.volume.get(other_pos)
+    def _stairs_facing_xyz(self, x: int, y: int, z: int) -> str | None:
+        if self._has_spool_index:
+            return self._palette_facings[self._get_index_xyz(x, y, z)]
+        state = self._get_xyz(x, y, z)
+        if self.kind(state) != "stairs":
+            return None
+        return self._state_facing(state)
+
+    def _door_ok_xyz(self, x: int, y: int, z: int, state: BlockState) -> bool:
+        half, facing, hinge, opened = self._get_door_props(state)
+        other_y = y + 1 if half == "lower" else y - 1
+        other = self._get_xyz(x, other_y, z)
         if other is None or other.id != state.id:
-            return self.issue(pos, "unsupported_door_pair")
-        other = self.blocks.complete(other)
-        if other.get("half") == complete.get("half") or any(
-            other.get(key) != complete.get(key) for key in ("facing", "hinge", "open")
-        ):
-            return self.issue(pos, "unsupported_door_pair")
-        return None
+            return False
+        o_half, o_facing, o_hinge, o_opened = self._get_door_props(other)
+        return (
+            o_half != half
+            and o_facing == facing
+            and o_hinge == hinge
+            and o_opened == opened
+        )
 
-    def clearance(self, pos: Vec3) -> TraversalIssue | None:
-        state = self.volume.get(pos)
+    def _clear_xyz(self, x: int, y: int, z: int) -> bool:
+        if self._has_spool_index:
+            idx = self._get_index_xyz(x, y, z)
+            kind = self._palette_kinds[idx]
+            if kind == "air":
+                return True
+            if kind == "door":
+                state = self._palette_states[idx]
+                assert state is not None
+                return self._door_ok_xyz(x, y, z, state)
+            return False
+        state = self._get_xyz(x, y, z)
+        kind = self.kind(state)
+        if kind == "air":
+            return True
+        if kind == "door":
+            assert state is not None
+            return self._door_ok_xyz(x, y, z, state)
+        return False
+
+    def _can_stand_xyz(self, feet: tuple[int, int, int]) -> bool:
+        cached = self.stands.get(feet)
+        if cached is not None:
+            self.stands.move_to_end(feet)
+            return cached
+        x, y, z = feet
+        if (
+            self.bounds is None
+            or not (
+                self._min_x <= x <= self._max_x
+                and self._min_y <= y <= self._max_y
+                and self._min_z <= z <= self._max_z
+            )
+        ):
+            ok = False
+        else:
+            below_kind = self._kind_xyz(x, y - 1, z)
+            ok = (
+                below_kind in ("full", "stairs")
+                and self._clear_xyz(x, y, z)
+                and self._clear_xyz(x, y + 1, z)
+            )
+        if self.cache_limit:
+            if len(self.stands) >= self.cache_limit:
+                self.stands.popitem(last=False)
+            self.stands[feet] = ok
+        return ok
+
+    def _issue_xyz(self, x: int, y: int, z: int, reason: str) -> TraversalIssue:
+        state = self._get_xyz(x, y, z)
+        return TraversalIssue(Vec3(x, y, z), reason, state.to_string() if state else None)
+
+    def _clearance_issue_xyz(self, x: int, y: int, z: int) -> TraversalIssue | None:
+        state = self._get_xyz(x, y, z)
         kind = self.kind(state)
         if kind == "door":
             assert state is not None
-            return self.door_issue(pos, state)
-        if kind == "unsupported":
-            return self.issue(pos, "unsupported_shape")
-        if kind != "air":
-            return self.issue(pos, "body_or_head_blocked")
-        return None
-
-    def stand(self, feet: Vec3) -> TraversalIssue | None:
-        if feet in self.stands:
-            return self.stands[feet]
-        issue = self._stand(feet)
-        if self.cache_limit:
-            if len(self.stands) == self.cache_limit:
-                self.stands.clear()
-            self.stands[feet] = issue
-        return issue
-
-    def _stand(self, feet: Vec3) -> TraversalIssue | None:
-        if self.bounds is None or not self.bounds.contains(feet):
-            return self.issue(feet, "outside_search_bounds")
-        for pos in (feet, feet + UP):
-            issue = self.clearance(pos)
-            if issue is not None:
-                return issue
-        below = feet - UP
-        kind = self.kind(self.volume.get(below))
-        if kind == "unsupported" or kind == "door":
-            return self.issue(below, "unsupported_support")
-        if kind not in ("full", "stairs"):
-            return self.issue(below, "missing_floor")
-        return None
-
-    def direction(self, feet: Vec3) -> str | None:
-        state = self.volume.get(feet - UP)
-        if self.kind(state) != "stairs":
+            if not self._door_ok_xyz(x, y, z, state):
+                return self._issue_xyz(x, y, z, "unsupported_door_pair")
             return None
-        assert state is not None
-        if state not in self.facings:
-            self.facings[state] = self.blocks.complete(state).get("facing")
-        return self.facings[state]
+        if kind == "unsupported":
+            return self._issue_xyz(x, y, z, "unsupported_shape")
+        if kind != "air":
+            return self._issue_xyz(x, y, z, "body_or_head_blocked")
+        return None
+
+    def _stand_issue_xyz(self, x: int, y: int, z: int) -> TraversalIssue | None:
+        if (
+            self.bounds is None
+            or not (
+                self._min_x <= x <= self._max_x
+                and self._min_y <= y <= self._max_y
+                and self._min_z <= z <= self._max_z
+            )
+        ):
+            return self._issue_xyz(x, y, z, "outside_search_bounds")
+        issue = self._clearance_issue_xyz(x, y, z)
+        if issue is not None:
+            return issue
+        issue = self._clearance_issue_xyz(x, y + 1, z)
+        if issue is not None:
+            return issue
+        kind = self._kind_xyz(x, y - 1, z)
+        if kind == "unsupported" or kind == "door":
+            return self._issue_xyz(x, y - 1, z, "unsupported_support")
+        if kind not in ("full", "stairs"):
+            return self._issue_xyz(x, y - 1, z, "missing_floor")
+        return None
 
     def route(self, start: Vec3, end: Vec3) -> TraversalResult:
         for feet in (start, end):
-            issue = self.stand(feet)
+            issue = self._stand_issue_xyz(feet.x, feet.y, feet.z)
             if issue:
                 status = "unsupported" if issue.reason.startswith("unsupported") else "blocked"
                 return TraversalResult(start, end, status, (), (issue,))
-        queue = deque([start])
-        previous: dict[Vec3, Vec3 | None] = {start: None}
-        issues: set[TraversalIssue] = set()
-        stairs_issues: set[TraversalIssue] = set()
+        start_xyz = (start.x, start.y, start.z)
+        end_xyz = (end.x, end.y, end.z)
+        queue = deque([start_xyz])
+        previous: dict[tuple[int, int, int], tuple[int, int, int] | None] = {start_xyz: None}
+        max_nodes = self.max_nodes
         while queue:
-            if self.max_nodes is not None and (
-                len(previous) + len(issues) + len(stairs_issues) > self.max_nodes
-            ):
+            if max_nodes is not None and len(previous) > max_nodes:
                 raise BlueprintError("traversalの探索状態が limits.max_memory_mb に収まりません")
             current = queue.popleft()
-            if current == end:
+            if current == end_xyz:
                 path = []
-                point: Vec3 | None = end
+                point: tuple[int, int, int] | None = end_xyz
                 while point is not None:
-                    path.append(point)
+                    path.append(Vec3(*point))
                     point = previous[point]
                 return TraversalResult(start, end, "reachable", tuple(reversed(path)), ())
-            source_direction = self.direction(current)
-            for direction, offset in DIRECTIONS:
+            cx, cy, cz = current
+            source_direction = self._stairs_facing_xyz(cx, cy - 1, cz)
+            for direction, dx, dz in DIRECTIONS_XYZ:
+                opp = OPPOSITE[direction]
+                if source_direction is not None and source_direction not in (direction, opp):
+                    continue
+                nx, nz = cx + dx, cz + dz
                 for dy in (0, 1, -1):
-                    target = current + offset + UP * dy
+                    if dy == -1 and source_direction != opp:
+                        continue
+                    ny = cy + dy
+                    target = (nx, ny, nz)
                     if target in previous:
                         continue
-                    issue = self.stand(target)
-                    if issue:
+                    if dy == 1:
+                        if self._stairs_facing_xyz(nx, ny - 1, nz) != direction:
+                            continue
+                    else:
+                        target_direction = self._stairs_facing_xyz(nx, ny - 1, nz)
+                        if (
+                            target_direction is not None
+                            and target_direction not in (direction, opp)
+                        ):
+                            continue
+                    if not self._can_stand_xyz(target):
+                        continue
+                    if dy:
+                        lower_x, lower_y, lower_z = current if dy > 0 else target
+                        if not self._clear_xyz(lower_x, lower_y + 2, lower_z):
+                            continue
+                    previous[target] = current
+                    queue.append(target)
+
+        # 未到達時のみ訪問済み集合の境界近傍から診断を構築する
+        issues: set[TraversalIssue] = set()
+        stairs_issues: set[TraversalIssue] = set()
+        seen: set[tuple[int, int, int]] = {start_xyz}
+        for current in previous:
+            if max_nodes is not None and (
+                len(previous) + len(issues) + len(stairs_issues) > max_nodes
+            ):
+                raise BlueprintError("traversalの探索状態が limits.max_memory_mb に収まりません")
+            cx, cy, cz = current
+            source_direction = self._stairs_facing_xyz(cx, cy - 1, cz)
+            for direction, dx, dz in DIRECTIONS_XYZ:
+                opp = OPPOSITE[direction]
+                nx, nz = cx + dx, cz + dz
+                for dy in (0, 1, -1):
+                    ny = cy + dy
+                    target = (nx, ny, nz)
+                    if target in seen:
+                        continue
+                    if target in previous and previous[target] == current:
+                        seen.add(target)
+                        continue
+                    issue = self._stand_issue_xyz(nx, ny, nz)
+                    if issue is not None:
                         issues.add(issue)
-                        if self.kind(self.volume.get(target - UP)) == "stairs":
+                        if self._kind_xyz(nx, ny - 1, nz) == "stairs":
                             stairs_issues.add(issue)
                         continue
-                    target_direction = self.direction(target)
-                    if (dy == 1 and target_direction != direction) or (
-                        dy == -1 and source_direction != OPPOSITE[direction]
-                    ) or any(
-                        facing is not None and facing not in (direction, OPPOSITE[direction])
-                        for facing in (source_direction, target_direction)
+                    target_direction = self._stairs_facing_xyz(nx, ny - 1, nz)
+                    if (
+                        (dy == 1 and target_direction != direction)
+                        or (dy == -1 and source_direction != opp)
+                        or (
+                            source_direction is not None
+                            and source_direction not in (direction, opp)
+                        )
+                        or (
+                            target_direction is not None
+                            and target_direction not in (direction, opp)
+                        )
                     ):
-                        issue = self.issue(target - UP, "stairs_direction_or_step")
+                        issue = self._issue_xyz(nx, ny - 1, nz, "stairs_direction_or_step")
                         issues.add(issue)
                         if source_direction is not None or target_direction is not None:
                             stairs_issues.add(issue)
                         continue
                     if dy:
-                        lower = current if dy > 0 else target
-                        issue = self.clearance(lower + UP * 2)
+                        lower_x, lower_y, lower_z = current if dy > 0 else target
+                        issue = self._clearance_issue_xyz(lower_x, lower_y + 2, lower_z)
                         if issue is not None:
                             issues.add(issue)
                             stairs_issues.add(issue)
                             continue
-                    previous[target] = current
-                    queue.append(target)
+                    seen.add(target)
+
         ordered = tuple(sorted(issues, key=lambda issue: (
             issue not in stairs_issues,
             sum(abs(a - b) for a, b in zip(issue.position, end, strict=True)),
