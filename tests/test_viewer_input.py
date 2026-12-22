@@ -299,10 +299,74 @@ def test_schematic_requires_exact_or_missing_version_override(tmp_path):
         prepare_input(schematic, output=tmp_path / "view")
     assert prepare_input(schematic, output=tmp_path / "view",
                          minecraft_version="1.21.11").scene["minecraftVersion"] == "1.21.11"
-    nbt["DataVersion"] = nbtlib.Int(1)
+    # 旧版 DataVersion は無指定だとフォールバック禁止で拒否、明示指定＋全ブロック有効なら通過
+    nbt["DataVersion"] = nbtlib.Int(3465)  # 1.20.1
     nbt.save()
     with pytest.raises(BlueprintError, match="未知"):
+        prepare_input(schematic, output=tmp_path / "view")
+    assert prepare_input(schematic, output=tmp_path / "view",
+                         minecraft_version="1.21.11").scene["minecraftVersion"] == "1.21.11"
+    # 指定版より新しい未知 DataVersion は拒否
+    nbt["DataVersion"] = nbtlib.Int(999999)
+    nbt.save()
+    with pytest.raises(BlueprintError, match="新しい"):
         prepare_input(schematic, output=tmp_path / "view", minecraft_version="1.21.11")
+
+
+def test_litematic_input_and_direct_scene_matches_blueprint(tmp_path):
+    source = tmp_path / "house.json"
+    data = {
+        "formatVersion": 1,
+        "minecraftVersion": "1.21.11",
+        "name": "試験",
+        "operations": [
+            {"type": "fill", "from": [-2, 0, 1], "to": [2, 2, 3], "block": "minecraft:stone"},
+            {"type": "set", "position": [0, 1, 2], "block": "minecraft:oak_stairs[facing=east]"},
+        ],
+    }
+    source.write_text(json.dumps(data), encoding="utf-8")
+    model = _validated(data, tmp_path)
+    bp_prepared = prepare_input(source, output=tmp_path / "bp")
+
+    for fmt, ext in (("schem", ".schem"), ("litematic", ".litematic")):
+        path = tmp_path / f"sample{ext}"
+        EXPORTERS[fmt]().export(generate(model), model, path)
+        prepared = prepare_input(path, output=tmp_path / f"view_{fmt}")
+        assert prepared.scene["minecraftVersion"] == "1.21.11"
+        assert prepared.scene["source"]["kind"] == "schematic"
+        assert prepared.scene["origin"] == bp_prepared.scene["origin"]
+        assert prepared.scene["size"] == bp_prepared.scene["size"]
+        assert prepared.scene["palette"] == bp_prepared.scene["palette"]
+        assert [(c["at"], c["blocks"]) for c in prepared.scene["chunks"]] == [
+            (c["at"], c["blocks"]) for c in bp_prepared.scene["chunks"]
+        ]
+
+
+def test_legacy_schematic_rejects_unsupported_block(tmp_path):
+    source = tmp_path / "test.json"
+    model = _validated(blueprint(source), tmp_path)
+    schematic = tmp_path / "legacy.schem"
+    EXPORTERS["schem"]().export(generate(model), model, schematic)
+    nbt = nbtlib.load(schematic)
+    nbt["DataVersion"] = nbtlib.Int(3465)
+    palette = nbt["Palette"]
+    stone_idx = palette.pop("minecraft:stone")
+    palette["minecraft:nonexistent_legacy_block"] = stone_idx
+    nbt.save()
+    with pytest.raises(BlueprintError, match="未対応ブロック"):
+        prepare_input(schematic, output=tmp_path / "view", minecraft_version="1.21.11")
+
+    litematic = tmp_path / "legacy.litematic"
+    EXPORTERS["litematic"]().export(generate(model), model, litematic)
+    lnbt = nbtlib.load(litematic)
+    lnbt["MinecraftDataVersion"] = nbtlib.Int(3465)
+    region = next(iter(lnbt["Regions"].values()))
+    for entry in region["BlockStatePalette"]:
+        if str(entry["Name"]) == "minecraft:stone":
+            entry["Name"] = nbtlib.String("minecraft:nonexistent_legacy_block")
+    lnbt.save()
+    with pytest.raises(BlueprintError, match="未対応ブロック"):
+        prepare_input(litematic, output=tmp_path / "view_lite", minecraft_version="1.21.11")
 
 
 def test_spec_notes_returned_without_buildspec_metadata(tmp_path, capsys):
