@@ -175,10 +175,103 @@ def test_evaluation_document_links_resolve() -> None:
 
 def test_hashed_text_fixtures_use_lf() -> None:
     cases = read_json(CASES_PATH)["cases"]
-    paths = {CASES_PATH.as_posix(), "evaluation/controls/unknown-operation.json"}
+    paths = {
+        CASES_PATH.as_posix(),
+        "evaluation/cases/final-evaluation.json",
+        "evaluation/controls/unknown-operation.json",
+    }
     paths.update(reference["path"] for case in cases for reference in case["references"])
     for path in paths:
         assert b"\r" not in (ROOT / path).read_bytes(), path
+
+
+def test_final_evaluation_cases_and_hashes_are_consistent() -> None:
+    final_path = Path("evaluation/cases/final-evaluation.json")
+    assert b"\r" not in (ROOT / final_path).read_bytes()
+    data = read_json(final_path)
+    assert data["schemaVersion"] == 1
+    assert data["recordType"] == "final-evaluation-fixed-cases"
+    assert data["caseSet"] == "I01"
+    assert data["minecraftVersion"] == "1.21.11"
+    assert data["seeds"] == [42, 73, 101]
+
+    display = data["displayContract"]
+    assert display["shaderPreset"] == "vanilla"
+    assert display["timeOfDay"] == 6000
+    assert display["boundingViews"] == ["iso", "front", "top"]
+    assert display["sectionViewRule"]["appliesTo"] == ["underground-city-medieval"]
+    assert display["sectionViewRule"]["viewId"] == "horizontal-section"
+    assert display["sectionViewRule"]["rule"]
+
+    for ref in data["sourceReferences"]:
+        assert (ROOT / ref["path"]).is_file()
+        assert SHA256.fullmatch(ref["sha256"])
+        assert file_hash(ref["path"]) == ref["sha256"]
+
+    cases = data["cases"]
+    ids = [case["id"] for case in cases]
+    assert len(ids) == len(set(ids)) >= 5
+    expected_ids = {
+        "castle-medieval",
+        "town-medieval",
+        "terrain-mountain-relief-eroded",
+        "underground-city-medieval",
+        "single-house",
+        "standalone-tower",
+    }
+    assert set(ids) == expected_ids
+
+    for case in cases:
+        assert case["task"]
+        assert case["scales"]
+        assert case["requirements"]
+        assert case["seeds"] == [42, 73, 101]
+        assert case["display"]["shaderPreset"] == "vanilla"
+        assert case["display"]["timeOfDay"] == 6000
+        if case["id"] == "underground-city-medieval":
+            assert case["display"]["views"] == ["iso", "front", "top", "horizontal-section"]
+            assert case["display"]["sectionRule"]
+        else:
+            assert case["display"]["views"] == ["iso", "front", "top"]
+            assert "sectionRule" not in case["display"]
+        src = case["referenceSource"]
+        assert (ROOT / src["path"]).is_file()
+        assert SHA256.fullmatch(src["sha256"])
+        assert file_hash(src["path"]) == src["sha256"]
+
+    large = read_json(Path("evaluation/cases/large-scale.json"))
+    large_hashes = {
+        (item["caseId"], item["scale"], item["seed"]): item["sha256"]
+        for item in large["inputs"]
+    }
+    cases_by_id = {case["id"]: case for case in cases}
+    inputs = data["inputs"]
+    expected_pairs = {
+        (case["id"], scale, seed)
+        for case in cases
+        for scale in case["scales"]
+        for seed in case["seeds"]
+    }
+    actual_pairs = [(item["caseId"], item["scale"], item["seed"]) for item in inputs]
+    assert len(actual_pairs) == len(set(actual_pairs)) == len(expected_pairs)
+    assert set(actual_pairs) == expected_pairs
+
+    for item in inputs:
+        case = cases_by_id[item["caseId"]]
+        composed = {
+            **case["buildSpec"],
+            "scale": item["scale"],
+            "size": data["scales"][item["scale"]],
+            "seed": item["seed"],
+        }
+        raw = json.dumps(
+            composed, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+        ).encode("utf-8")
+        digest = hashlib.sha256(raw).hexdigest()
+        assert digest == item["sha256"]
+        key = (item["caseId"], item["scale"], item["seed"])
+        if key in large_hashes:
+            assert digest == large_hashes[key]
 
 
 def test_structure_detail_inputs_were_frozen_before_measurement() -> None:

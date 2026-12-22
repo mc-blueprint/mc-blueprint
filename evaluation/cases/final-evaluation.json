@@ -1,0 +1,614 @@
+{
+  "schemaVersion": 1,
+  "recordType": "final-evaluation-fixed-cases",
+  "caseSet": "I01",
+  "minecraftVersion": "1.21.11",
+  "scales": {
+    "tiny": [
+      16,
+      16,
+      16
+    ],
+    "medium": [
+      64,
+      48,
+      64
+    ],
+    "huge": [
+      256,
+      128,
+      256
+    ]
+  },
+  "seeds": [
+    42,
+    73,
+    101
+  ],
+  "hashRule": "SHA-256 of UTF-8 compact JSON (keys sorted, ensure_ascii=false) for each composed BuildSpec.",
+  "displayContract": {
+    "shaderPreset": "vanilla",
+    "timeOfDay": 6000,
+    "boundingViews": [
+      "iso",
+      "front",
+      "top"
+    ],
+    "resolution": [
+      1280,
+      720
+    ],
+    "sectionViewRule": {
+      "appliesTo": [
+        "underground-city-medieval"
+      ],
+      "viewId": "horizontal-section",
+      "rule": "地下空洞の主床面と歩行頭上を含む代表水平断面を、生成物と人間作品の双方へ同一の高さ・範囲算出規則で適用する。"
+    }
+  },
+  "sourceReferences": [
+    {
+      "path": "evaluation/cases/large-scale.json",
+      "role": "大規模4課題（castle-medieval, town-medieval, terrain-mountain-relief-eroded, underground-city-medieval）の固定要求・BuildSpec・参照入力hashの正本",
+      "sha256": "d45df2e6b3a399a5b214988249fc52164fb9f2466d7aaed199a4b60a7e323d93"
+    },
+    {
+      "path": "evaluation/cases/fixed-cases.json",
+      "role": "小規模住宅（single-house）および対照塔（standalone-tower）の固定要求・必須条件の正本",
+      "sha256": "8636cafff3ab5c5d16cfa03d14e7ab0463b2d019da20660db6091dd9f8cdc952"
+    },
+    {
+      "path": "tests/data/buildspec/single-house.yaml",
+      "role": "single-houseの基準BuildSpec",
+      "sha256": "acec17dd6c356a04d998c4196b4999c42d656ca4a38d4e460995de020509f263"
+    },
+    {
+      "path": "tests/data/buildspec/standalone-tower.yaml",
+      "role": "standalone-towerの基準BuildSpec",
+      "sha256": "f82630825ea0b0903687ae8ffb77858715aab8cbc987014bd57fd699dc2179e0"
+    },
+    {
+      "path": "evaluation/records/nfr-279-gce.json",
+      "role": "基準端末NFR2/NFR3再測定の参照記録（medium/hugeおよび住宅・塔対照）",
+      "sha256": "108c759660f0ab58b17305a108494ff40fb6d09b7c1ce4ff442197bf757959bb"
+    }
+  ],
+  "cases": [
+    {
+      "id": "castle-medieval",
+      "role": "primary",
+      "task": "中世風の巨大な城を設計する。",
+      "scales": [
+        "medium",
+        "huge"
+      ],
+      "requirements": [
+        "主棟1棟",
+        "付属棟2棟以上",
+        "閉じた城壁",
+        "塔6基",
+        "門1基",
+        "堀",
+        "門から主棟と塔の計画階へ通行可能",
+        "異階数接合",
+        "地形に沿う基礎"
+      ],
+      "seeds": [
+        42,
+        73,
+        101
+      ],
+      "display": {
+        "shaderPreset": "vanilla",
+        "timeOfDay": 6000,
+        "views": [
+          "iso",
+          "front",
+          "top"
+        ]
+      },
+      "buildSpec": {
+        "formatVersion": 1,
+        "minecraftVersion": "1.21.11",
+        "archetype": "castle",
+        "style": "medieval",
+        "site": {
+          "terrain": "hill",
+          "biome": "plains"
+        },
+        "features": {
+          "curtain_wall": true,
+          "keep": true,
+          "towers": 6,
+          "gatehouse": true,
+          "moat": true
+        },
+        "interior": "minimal"
+      },
+      "referenceSource": {
+        "path": "evaluation/cases/large-scale.json",
+        "caseId": "castle-medieval",
+        "sha256": "d45df2e6b3a399a5b214988249fc52164fb9f2466d7aaed199a4b60a7e323d93"
+      }
+    },
+    {
+      "id": "town-medieval",
+      "role": "primary",
+      "task": "中世の街並みを設計する。",
+      "scales": [
+        "medium",
+        "huge"
+      ],
+      "requirements": [
+        "建物8棟以上",
+        "連結街路",
+        "道路に面する区画",
+        "異階数建物",
+        "広場・井戸・市場",
+        "各入口への経路"
+      ],
+      "seeds": [
+        42,
+        73,
+        101
+      ],
+      "display": {
+        "shaderPreset": "vanilla",
+        "timeOfDay": 6000,
+        "views": [
+          "iso",
+          "front",
+          "top"
+        ]
+      },
+      "buildSpec": {
+        "formatVersion": 1,
+        "minecraftVersion": "1.21.11",
+        "archetype": "town",
+        "style": "medieval",
+        "site": {
+          "terrain": "flat",
+          "biome": "plains"
+        },
+        "features": {
+          "buildings": 8,
+          "plaza": true,
+          "well": true,
+          "market": true
+        },
+        "interior": "minimal"
+      },
+      "referenceSource": {
+        "path": "evaluation/cases/large-scale.json",
+        "caseId": "town-medieval",
+        "sha256": "d45df2e6b3a399a5b214988249fc52164fb9f2466d7aaed199a4b60a7e323d93"
+      }
+    },
+    {
+      "id": "terrain-mountain-relief-eroded",
+      "role": "primary",
+      "task": "起伏と侵食を持つ山岳地形を設計する。 起伏=0.65、侵食=0.35を固定する。",
+      "scales": [
+        "medium",
+        "huge"
+      ],
+      "requirements": [
+        "起伏設定 0.65",
+        "侵食設定 0.35",
+        "張り出し",
+        "アーチ",
+        "洞窟",
+        "水と表層",
+        "植生",
+        "支持部",
+        "空洞開口"
+      ],
+      "seeds": [
+        42,
+        73,
+        101
+      ],
+      "display": {
+        "shaderPreset": "vanilla",
+        "timeOfDay": 6000,
+        "views": [
+          "iso",
+          "front",
+          "top"
+        ]
+      },
+      "buildSpec": {
+        "formatVersion": 1,
+        "minecraftVersion": "1.21.11",
+        "archetype": "terrain",
+        "site": {
+          "terrain": "mountain",
+          "biome": "plains"
+        },
+        "features": {
+          "overhangs": true,
+          "arches": true
+        },
+        "config": {
+          "terrain": {
+            "roughness": 0.5,
+            "amplitude": 0.65,
+            "erosion": 0.35,
+            "caves": 0.15,
+            "vegetation": 0.5
+          }
+        }
+      },
+      "referenceSource": {
+        "path": "evaluation/cases/large-scale.json",
+        "caseId": "terrain-mountain-relief-eroded",
+        "sha256": "d45df2e6b3a399a5b214988249fc52164fb9f2466d7aaed199a4b60a7e323d93"
+      }
+    },
+    {
+      "id": "underground-city-medieval",
+      "role": "primary",
+      "task": "巨大洞窟に中世の地下都市を設計する。",
+      "scales": [
+        "medium",
+        "huge"
+      ],
+      "requirements": [
+        "建物8棟以上",
+        "街路",
+        "支柱",
+        "光源",
+        "屋根と天井が交差しない",
+        "主空洞",
+        "到達可能な入口"
+      ],
+      "seeds": [
+        42,
+        73,
+        101
+      ],
+      "display": {
+        "shaderPreset": "vanilla",
+        "timeOfDay": 6000,
+        "views": [
+          "iso",
+          "front",
+          "top",
+          "horizontal-section"
+        ],
+        "sectionRule": "地下空洞の主床面と歩行頭上を含む代表水平断面を、生成物と人間作品の双方へ同一の高さ・範囲算出規則で適用する。"
+      },
+      "buildSpec": {
+        "formatVersion": 1,
+        "minecraftVersion": "1.21.11",
+        "archetype": "underground_city",
+        "style": "medieval",
+        "site": {
+          "terrain": "cave",
+          "biome": "plains"
+        },
+        "features": {
+          "buildings": 8,
+          "entrances": 1,
+          "supports": true,
+          "lights": true
+        },
+        "interior": "minimal"
+      },
+      "referenceSource": {
+        "path": "evaluation/cases/large-scale.json",
+        "caseId": "underground-city-medieval",
+        "sha256": "d45df2e6b3a399a5b214988249fc52164fb9f2466d7aaed199a4b60a7e323d93"
+      }
+    },
+    {
+      "id": "single-house",
+      "role": "primary",
+      "task": "居住できる小規模な住宅を設計する。入口、採光、内部床、雨をしのげる屋根を備える。",
+      "scales": [
+        "tiny",
+        "medium"
+      ],
+      "requirements": [
+        "外から入口を識別でき、内部へ通り抜けられる",
+        "内部に床があり、主要な部屋を外壁で囲む",
+        "屋根が主要な居住空間を覆う"
+      ],
+      "seeds": [
+        42,
+        73,
+        101
+      ],
+      "display": {
+        "shaderPreset": "vanilla",
+        "timeOfDay": 6000,
+        "views": [
+          "iso",
+          "front",
+          "top"
+        ]
+      },
+      "buildSpec": {
+        "formatVersion": 1,
+        "minecraftVersion": "1.21.11",
+        "archetype": "house",
+        "style": "medieval",
+        "features": {
+          "floors": 2,
+          "floor_height": 4,
+          "roof": "gable"
+        },
+        "interior": "minimal"
+      },
+      "referenceSource": {
+        "path": "tests/data/buildspec/single-house.yaml",
+        "caseId": "single-house",
+        "sha256": "acec17dd6c356a04d998c4196b4999c42d656ca4a38d4e460995de020509f263"
+      }
+    },
+    {
+      "id": "standalone-tower",
+      "role": "control",
+      "task": "複数階を移動でき、各階に床と開口部がある独立した塔を設計する。上部を屋根または胸壁で仕上げる。",
+      "scales": [
+        "tiny",
+        "medium"
+      ],
+      "requirements": [
+        "地上階から上部まで連続する移動経路がある",
+        "各階に利用可能な床面がある",
+        "開口部が外壁を貫通し、内部から外を見られる"
+      ],
+      "seeds": [
+        42,
+        73,
+        101
+      ],
+      "display": {
+        "shaderPreset": "vanilla",
+        "timeOfDay": 6000,
+        "views": [
+          "iso",
+          "front",
+          "top"
+        ]
+      },
+      "buildSpec": {
+        "formatVersion": 1,
+        "minecraftVersion": "1.21.11",
+        "archetype": "tower",
+        "style": "medieval",
+        "features": {
+          "shape": "round",
+          "floors": 3,
+          "floor_height": 4,
+          "battlement": true
+        },
+        "interior": "minimal"
+      },
+      "referenceSource": {
+        "path": "tests/data/buildspec/standalone-tower.yaml",
+        "caseId": "standalone-tower",
+        "sha256": "f82630825ea0b0903687ae8ffb77858715aab8cbc987014bd57fd699dc2179e0"
+      }
+    }
+  ],
+  "inputs": [
+    {
+      "caseId": "castle-medieval",
+      "scale": "medium",
+      "seed": 42,
+      "sha256": "0ebc8caac94eb70084007e6415921db11acbc870e8f7f70fc30ba4a89418586a"
+    },
+    {
+      "caseId": "castle-medieval",
+      "scale": "medium",
+      "seed": 73,
+      "sha256": "158fb31b89675854431102afd171dce025186de467183568f6cd2923e91ce64c"
+    },
+    {
+      "caseId": "castle-medieval",
+      "scale": "medium",
+      "seed": 101,
+      "sha256": "d59b44f64c40251e863df5612f93c5821605d2837d58a58a04eab9ed63d4fa66"
+    },
+    {
+      "caseId": "castle-medieval",
+      "scale": "huge",
+      "seed": 42,
+      "sha256": "1cd9b875452dab8f5351e1b538b84f615b77184d0c9ffe99aac1b633f129d8e4"
+    },
+    {
+      "caseId": "castle-medieval",
+      "scale": "huge",
+      "seed": 73,
+      "sha256": "e045029fdb6d610121ae660fda0ebe1cb02028e22ed982c0d0412126457f776a"
+    },
+    {
+      "caseId": "castle-medieval",
+      "scale": "huge",
+      "seed": 101,
+      "sha256": "7522f60299597c67da0dd2b84f119363da3432dcabecff0ecfe2a49ac389ef6b"
+    },
+    {
+      "caseId": "town-medieval",
+      "scale": "medium",
+      "seed": 42,
+      "sha256": "d380b036a29e97b19ddfeea984d7a5d27426b5806d1ef594549d4401a6605dc3"
+    },
+    {
+      "caseId": "town-medieval",
+      "scale": "medium",
+      "seed": 73,
+      "sha256": "3e065d5824065b62ed44a06ed5411684e3070ccb79210fe1f72dc795d3541d01"
+    },
+    {
+      "caseId": "town-medieval",
+      "scale": "medium",
+      "seed": 101,
+      "sha256": "c2eeef86627b4c6f9acb7b6a787310885744d36cba324e691e7da84d959809ca"
+    },
+    {
+      "caseId": "town-medieval",
+      "scale": "huge",
+      "seed": 42,
+      "sha256": "8d8c44ef000f51adda2aab79d0d9dbc114454a9bac03d66383c267aa3a4a8f4b"
+    },
+    {
+      "caseId": "town-medieval",
+      "scale": "huge",
+      "seed": 73,
+      "sha256": "554a648eda2042f9466eab9b19a2425aed159747b2b7032a350c33846af3bc68"
+    },
+    {
+      "caseId": "town-medieval",
+      "scale": "huge",
+      "seed": 101,
+      "sha256": "24648cf828d87dca7d026794e778430135422a0fc9db034edf7f6b3001ac446c"
+    },
+    {
+      "caseId": "terrain-mountain-relief-eroded",
+      "scale": "medium",
+      "seed": 42,
+      "sha256": "38052cea5dd14b057de82dae073813ddabc2f5aa1d96879b6d1f6607c3a3e9c0"
+    },
+    {
+      "caseId": "terrain-mountain-relief-eroded",
+      "scale": "medium",
+      "seed": 73,
+      "sha256": "fcc95b16fee2200c2c0250cde8c158762628005866fc1b75f89b63f4d3b8c2d4"
+    },
+    {
+      "caseId": "terrain-mountain-relief-eroded",
+      "scale": "medium",
+      "seed": 101,
+      "sha256": "1dfc2c45342916672af6b4d6e39b7752a2c3c87fa67183fbdbc5ee7254f47f91"
+    },
+    {
+      "caseId": "terrain-mountain-relief-eroded",
+      "scale": "huge",
+      "seed": 42,
+      "sha256": "b9a3fb51049a28e8f6c65ebcdfa56670cac0391a6a6d44349df4900baca41989"
+    },
+    {
+      "caseId": "terrain-mountain-relief-eroded",
+      "scale": "huge",
+      "seed": 73,
+      "sha256": "1792311a5d0fe3f2e9a5bde7a96d2094775b6fa58ff84a93f3aad2c30085a855"
+    },
+    {
+      "caseId": "terrain-mountain-relief-eroded",
+      "scale": "huge",
+      "seed": 101,
+      "sha256": "7a9752ff5f6179022dc4621b67851801cf0b7aeb2106cf6678e818e5dcaae949"
+    },
+    {
+      "caseId": "underground-city-medieval",
+      "scale": "medium",
+      "seed": 42,
+      "sha256": "c4315c39f3001c8639f6eb9bcd2d45631e880734772c0eb36b4d27ef57197037"
+    },
+    {
+      "caseId": "underground-city-medieval",
+      "scale": "medium",
+      "seed": 73,
+      "sha256": "db8b88ef629cbdea4cd4f695bf6d9118116c1436bb3d76f99062fd054ad61e26"
+    },
+    {
+      "caseId": "underground-city-medieval",
+      "scale": "medium",
+      "seed": 101,
+      "sha256": "a111a8f233350a7fb51c4a26a28b7c7b67af8b26c85b2cb2fb9d5880144c61c0"
+    },
+    {
+      "caseId": "underground-city-medieval",
+      "scale": "huge",
+      "seed": 42,
+      "sha256": "27ba1e3849269b8b9561f09cfc9cca5ad69d7236e072c40ee095579cb0ca60aa"
+    },
+    {
+      "caseId": "underground-city-medieval",
+      "scale": "huge",
+      "seed": 73,
+      "sha256": "7894fe2e5fe1048c3d9b01617d80a2e1aa1bd10838b8969ebf423aa637220938"
+    },
+    {
+      "caseId": "underground-city-medieval",
+      "scale": "huge",
+      "seed": 101,
+      "sha256": "c3ab442c888018b6b5024727f3928acde6e4ea786103b1f9d7ed315c5453a253"
+    },
+    {
+      "caseId": "single-house",
+      "scale": "tiny",
+      "seed": 42,
+      "sha256": "e766268df6b3e850873b6a793116cf117d23672430c652efa5de057ed0798a48"
+    },
+    {
+      "caseId": "single-house",
+      "scale": "tiny",
+      "seed": 73,
+      "sha256": "d36bad39d503bc955aca1c0a249f53c9fb58b6ea4c00b8f94933454aab1bac69"
+    },
+    {
+      "caseId": "single-house",
+      "scale": "tiny",
+      "seed": 101,
+      "sha256": "42e5c7a4662b85ea8912213ef1684d7dd7a7c383d9a4bc34268eb5f218fe467e"
+    },
+    {
+      "caseId": "single-house",
+      "scale": "medium",
+      "seed": 42,
+      "sha256": "c9aa21c61db6dac83f143577f6c4441026e8413674cda638a9e73aaf67c45872"
+    },
+    {
+      "caseId": "single-house",
+      "scale": "medium",
+      "seed": 73,
+      "sha256": "dcee6a3c56df7a290f3fe2f93d46b4813e0047f5d850e402aae64052f422c32e"
+    },
+    {
+      "caseId": "single-house",
+      "scale": "medium",
+      "seed": 101,
+      "sha256": "c27a9f809ad73d1196f889d0abc04ae8dc2b0ae6cd19087bde7926c3adb93d97"
+    },
+    {
+      "caseId": "standalone-tower",
+      "scale": "tiny",
+      "seed": 42,
+      "sha256": "af30d268aa7450aca6be23153004d843bc42933705c7f7e4e154815342aa5fbe"
+    },
+    {
+      "caseId": "standalone-tower",
+      "scale": "tiny",
+      "seed": 73,
+      "sha256": "e55abfedf04af9a64c22dc9c63fd8dda57c1f029a910da2a5bd1df36b6490a1c"
+    },
+    {
+      "caseId": "standalone-tower",
+      "scale": "tiny",
+      "seed": 101,
+      "sha256": "92303d28d82df6bc81a0cce566c94038fa58aecb47961dad2835260da98267a5"
+    },
+    {
+      "caseId": "standalone-tower",
+      "scale": "medium",
+      "seed": 42,
+      "sha256": "2c0e0a51d6a3d6c72f36cb705201722a35778db4b0addab4215095d2b1bdfa79"
+    },
+    {
+      "caseId": "standalone-tower",
+      "scale": "medium",
+      "seed": 73,
+      "sha256": "853a35beb1fc80b42b0f29b975401b899fcb1b9f30c6a61b30d96b00c794fdf7"
+    },
+    {
+      "caseId": "standalone-tower",
+      "scale": "medium",
+      "seed": 101,
+      "sha256": "0b04d4f54561fa31fe1c43c75944c6c5423fcb07bec2a8925dea107c2723f00c"
+    }
+  ]
+}

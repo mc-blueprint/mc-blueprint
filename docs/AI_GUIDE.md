@@ -1,14 +1,12 @@
 # AI エージェント向けガイド
 
-城郭は `mcblueprint spec-template castle` からBuildSpecを作成し、`mcblueprint make` で生成・評価する。対応条件は [城郭の生成](CASTLE.md) を参照。
-
-地形単独は `mcblueprint spec-template terrain` からBuildSpecを作成し、
-`mcblueprint make` で生成・評価する。対応条件は [地形単独の生成](TERRAIN.md#地形単独の生成) を参照。
+BuildSpec から `mcblueprint make` で生成・評価できる対応済みアーキタイプは全8種
+（`house`・`tower`・`castle`・`town`・`city`・`terrain`・`cave`・`underground_city`）です。
+詳細は [BuildSpec の手順](#buildspecから生成する) および各仕様書
+（[BuildSpec](BUILDSPEC.md)・[城郭](CASTLE.md)・[街並み](TOWN.md)・[地形単独](TERRAIN.md#地形単独の生成)・[洞窟・地下都市](UNDERGROUND.md)）を参照してください。
 
 Codex、Claude Code などのコーディングエージェントから mc-blueprint を使って Minecraft の建築を生成する手順。
 エージェントに依存しない共通の流れをここに書き、各エージェント固有の設定は Skill / 設定ファイルに置く。
-
-住宅・塔は [BuildSpecの手順](#buildspecから住宅塔を生成する) で短いYAMLから生成できます。
 
 ## 役割分担
 
@@ -185,11 +183,13 @@ Gemini CLI、Cursor、ローカル LLM などでも、次を守れば同じ Core
 ## 明示対象の通行検査
 
 `mcblueprint traverse FILE --building INDEX` でトップレベルbuildingの入口・各階到着点を、`--start X Y Z --end X Y Z` で足元セル間を検査できる。通常validateと別の限定モデルであり、未知形状はunsupportedとなる。ネストされたbuildingは変換後の明示座標で指定する。対応条件・結果・終了コードは [TRAVERSAL.md](TRAVERSAL.md) を参照。
-## BuildSpecから住宅・塔を生成する
+## BuildSpecから生成する
 
-新規の住宅・塔は `mcblueprint archetypes` で対応語彙を確認し、
-`mcblueprint spec-template house --minecraft-version <版>` または `tower` の出力を YAML に保存して編集します。
+新規の建築・地形・地下構造は `mcblueprint archetypes` で対応語彙を確認し、対応済みの全8アーキタイプ
+（`house`・`tower`・`castle`・`town`・`city`・`terrain`・`cave`・`underground_city`）から選びます。
+`mcblueprint spec-template <archetype> --minecraft-version <版>` の出力を YAML に保存して編集し、
 `mcblueprint make <spec.yaml> --emit blueprint` で生成・実測評価・単一出力まで実行できます。
+`city` は `town` と同じ planner を使います。
 診断に示された BuildSpec 項目だけを直し、失敗時はコードと要素IDを含む診断を確認します。
 評価不合格の終了コード3でも成果物と failed 状態の run 記録が出ます。
 柱・梁の欠損（E101）は終了コード1で公開を止めます。通常生成の欠損はエンジン不具合として報告し、
@@ -204,4 +204,4 @@ E305（WARN）は壁材の混合を調整します。指標と診断の契約は
 
 Skill 本体の長さは tiktoken 0.9.0 の `o200k_base` で **測定後に記録**します。
 これは固定版 tokenizer による代理指標で、Claude の実トークン数ではありません。tiktoken 0.9.0 / o200k_base:
-Codex 927 tokens、Claude Code 927 tokens（各2000以内）。
+Codex 1068 tokens、Claude Code 1068 tokens（各2000以内）。

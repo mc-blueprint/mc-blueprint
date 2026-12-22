@@ -430,3 +430,60 @@ I から参照する要求と case ID は、城「中世風の巨大な城を設
 基準端末での性能測定の手順と結果は [PERFORMANCE.md](PERFORMANCE.md) を参照する。NFR2 は medium の大規模12条件中10条件、huge の12条件すべてが達成し、城と街の medium が未達だった。対照の塔 medium も未達であり、NFR2 全体は未達である。NFR3 のピーク RSS は最大 252.078 MiB で基準を満たした。機能行列の成功を性能要件の達成と混同しない。
 
 表示・Minecraft 実画面、人間による外観比較、モデル性能・トークン消費の実験は実施していない。機械的な機能検証はこれらの評価を示さない。
+
+## 最終評価の固定課題と評価契約（Issue #281）
+
+最終評価の固定課題は [final-evaluation.json](../evaluation/cases/final-evaluation.json) に一元定義する。
+大規模4課題（`castle-medieval`、`town-medieval`、`terrain-mountain-relief-eroded`、`underground-city-medieval`）は
+[large-scale.json](../evaluation/cases/large-scale.json) の要求文・必須条件・BuildSpec・参照入力 hash と整合させ、
+小規模住宅（`single-house`）と対照塔（`standalone-tower`）は [fixed-cases.json](../evaluation/cases/fixed-cases.json) および
+[nfr-279-gce.json](../evaluation/records/nfr-279-gce.json) と整合させる。
+各課題は固定3 seed（`42`・`73`・`101`）を持ち、3D表示条件は `vanilla` プリセット、`timeOfDay=6000`、
+外接3視点（`iso`・`front`・`top`、1280×720）を共通適用する。
+`underground-city-medieval` のみ、地下空洞の主床面と歩行頭上を含む代表水平断面視点（`horizontal-section`）を
+生成物と人間作品の双方へ同一の高さ・範囲算出規則で追加する。
+
+### 人間ブラインド比較記録（`blind-comparison`）
+
+人間作品とのブラインド比較は `schemaVersion: 1`、`recordType: "blind-comparison"` として記録する。
+必須項目は次のとおり。
+
+- 課題ID、固定課題定義（[final-evaluation.json](../evaluation/cases/final-evaluation.json)）の相対パスと SHA-256、使用 seed と規模
+- 比較ペアの匿名化ID（例: `A` / `B`）と提示順の乱数化記録（評価者へ出所を伏せる）
+- 生成側・人間側それぞれの入力・出力ファイルの相対パスと SHA-256、固定視点画像の相対パスと SHA-256、適用した表示条件（`vanilla`、`timeOfDay=6000`、視点一覧、地下都市の水平断面算出値）
+- 人間作品の出典・許諾記録：公開URL、作者名、配布ライセンス・利用許諾の根拠、取得日、元ファイルの SHA-256。NFR9 により Mojang のテクスチャ PNG などの公式アセットはリポジトリ・配布物へ同梱しない。旧版 Minecraft 向けの公開作品は未対応ブロックの有無を事前検証した上で `--minecraft-version 1.21.11` による描画を許可し、未対応ブロックが残る場合は対象外または除外理由を記録する
+- 評価者記録：評価者ID、評価者区分（`experienced` / `general`、両群は混ぜずに集計）、熟練評価者の経験根拠
+- 課題別採点：優劣判定（生成が上 / 同等 / 人間が上）、外観・内部の1〜5点、必須条件ごとの充足判定（`pass` / `fail` / `unknown`）、判定根拠
+
+§5.1 の合否算式は次のとおりとする。
+
+- 熟練評価者（`experienced`）3名以上の有効回答を必須とする。
+- 各課題において「生成が上」と「同等」の票数の合計が熟練評価者の過半数（`wins + ties > evaluators / 2`）を満たすとき、その課題を合格（`pass`）とする。
+- 未評価（回答数不足を含む）および同票（ちょうど半数）は不合格（`fail`）とし、推定で合格にしない。
+
+### NFR2b の4区間時間記録
+
+生成から初回3D表示までの体感所要時間（NFR2b）は、次の5項目を秒単位で分離記録する。
+
+| 項目 | 計測範囲 |
+| --- | --- |
+| `llmSeconds` | LLM が自然言語要求から BuildSpec を作成・修正する所要時間 |
+| `generationSeconds` | `mcblueprint make` による計画・生成・Critic評価・出力の所要時間 |
+| `assetSeconds` | Minecraft 公式アセットの解決・展開に要した時間 |
+| `firstDisplaySeconds` | viewer 起動から初回3Dフレーム描画完了（ready）までの所要時間 |
+| `totalSeconds` | 4区間の合算（または開始から初回表示完了までの総所要時間） |
+
+初回表示の計測はヘッドレス Chromium を用い、実使用した Chromium バージョンと WebGL レンダラー名（例: SwiftShader や実 GPU レンダラー文字列）を必ず明記する。
+
+### モデル性能実験の `qualityOutcome: "accepted"` 判定手順
+
+モデル比較・トークン消費実験の記録（`evaluation/records/usage.json`）における `qualityOutcome` は次の手順で確定する。
+
+1. 課題の必須条件をすべて満たし、Critic および機械検証に合格した候補だけを確認対象とする。
+2. 確認対象について、固定視点（`iso`・`front`・`top`、`underground-city-medieval` は水平断面を含む）の 3D 静止画をユーザーが視覚確認し、`accepted` または `rejected` と判定根拠を確定する。
+3. 機械検証や終了コード `0` の成功を自動的に `accepted` とみなさない。ユーザー未確認の候補は `unknown` のまま保持し、受理成果数へ計上しない。
+
+### 実機確認および NFR6 内蔵 GPU 測定の方針
+
+- Minecraft 実機での貼付・外観確認は任意とする。未実施の場合は記録上「未実施」を明記し、未実施の記録からゲーム内の外観・向き・歩行性を推定しない。
+- NFR6（内蔵 GPU 搭載端末での 3D viewer 表示性能）は、対象となる内蔵 GPU 実機が利用可能な場合のみ追加測定を実施する。ヘッドレス Chromium（SwiftShader 等）の測定結果から内蔵 GPU 環境での達成を推定しない。
