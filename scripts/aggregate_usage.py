@@ -240,6 +240,11 @@ def _metric_groups(rows: list[dict[str, Any]], name: str) -> dict[str, Any]:
     return _metric_summary(entries)
 
 
+DEFAULT_BASELINE_GROUP = "baseline-blueprint"
+DEFAULT_BUILDSPEC_GROUP = "buildspec"
+DEFAULT_SMALL_MODEL_GROUP = "small-model-buildspec"
+
+
 def _attempt_group(row: dict[str, Any]) -> tuple[str, str, str, str]:
     return (
         row["comparisonGroupId"],
@@ -249,8 +254,433 @@ def _attempt_group(row: dict[str, Any]) -> tuple[str, str, str, str]:
     )
 
 
-def aggregate(document: Any) -> dict[str, Any]:
+def _finite_non_negative(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if not math.isfinite(value) or value < 0:
+        return None
+    return float(value)
+
+
+def _load_timing_map(
+    attempts: list[dict[str, Any]], timings: dict[str, Any] | None
+) -> dict[str, dict[str, Any]]:
+    by_id: dict[str, dict[str, Any]] = {}
+    for row in attempts:
+        entry = row.get("nfr2b")
+        if isinstance(entry, dict):
+            by_id[row["attemptId"]] = entry
+    if timings is not None:
+        if (
+            not isinstance(timings, dict)
+            or timings.get("schemaVersion") != 1
+            or timings.get("recordType") != "nfr2b-timings"
+            or not isinstance(timings.get("records"), list)
+        ):
+            raise ValueError("timings は schemaVersion=1、recordType=nfr2b-timings が必要です")
+        for record in timings["records"]:
+            if isinstance(record, dict) and isinstance(record.get("attemptId"), str):
+                by_id[record["attemptId"]] = record
+    return by_id
+
+
+def _measured_only_total(metric: dict[str, Any]) -> float | None:
+    if (
+        metric["notCollectedCount"] > 0
+        or metric["notApplicableCount"] > 0
+        or metric["estimated"]["count"] > 0
+        or metric["measured"]["total"] is None
+    ):
+        return None
+    return float(metric["measured"]["total"])
+
+
+def _evaluate_nfr4(
+    summaries: list[dict[str, Any]], baseline_group: str, buildspec_group: str
+) -> dict[str, Any]:
+    by_context: dict[tuple[str, str, str], dict[str, dict[str, Any]]] = defaultdict(dict)
+    for summary in summaries:
+        ctx = (summary["model"], summary["effort"], summary["productionMode"])
+        if summary["comparisonGroupId"] in {baseline_group, buildspec_group}:
+            by_context[ctx][summary["comparisonGroupId"]] = summary
+
+    comparisons = []
+    for ctx in sorted(by_context):
+        pair = by_context[ctx]
+        if baseline_group not in pair or buildspec_group not in pair:
+            continue
+        base = pair[baseline_group]
+        spec = pair[buildspec_group]
+        base_in = _measured_only_total(base["metrics"]["inputTokens"])
+        base_out = _measured_only_total(base["metrics"]["outputTokens"])
+        spec_in = _measured_only_total(spec["metrics"]["inputTokens"])
+        spec_out = _measured_only_total(spec["metrics"]["outputTokens"])
+        base_acc = base["acceptedArtifactCount"]
+        spec_acc = spec["acceptedArtifactCount"]
+
+        if (
+            base_acc <= 0
+            or spec_acc <= 0
+            or base_in is None
+            or base_out is None
+            or spec_in is None
+            or spec_out is None
+        ):
+            comparisons.append(
+                {
+                    "model": ctx[0],
+                    "effort": ctx[1],
+                    "productionMode": ctx[2],
+                    "baselineGroupId": baseline_group,
+                    "buildspecGroupId": buildspec_group,
+                    "baselineAcceptedArtifacts": base_acc,
+                    "buildspecAcceptedArtifacts": spec_acc,
+                    "baselineTokensPerAccepted": None,
+                    "buildspecTokensPerAccepted": None,
+                    "reductionRatio": None,
+                    "status": "insufficient-data",
+                    "passed": False,
+                    "reason": "実測の入出力トークンまたは受理成果物が不足しています",
+                }
+            )
+            continue
+
+        base_per = (base_in + base_out) / base_acc
+        spec_per = (spec_in + spec_out) / spec_acc
+        if base_per <= 0:
+            comparisons.append(
+                {
+                    "model": ctx[0],
+                    "effort": ctx[1],
+                    "productionMode": ctx[2],
+                    "baselineGroupId": baseline_group,
+                    "buildspecGroupId": buildspec_group,
+                    "baselineAcceptedArtifacts": base_acc,
+                    "buildspecAcceptedArtifacts": spec_acc,
+                    "baselineTokensPerAccepted": base_per,
+                    "buildspecTokensPerAccepted": spec_per,
+                    "reductionRatio": None,
+                    "status": "insufficient-data",
+                    "passed": False,
+                    "reason": "ベースラインの受理成果あたりトークン数が0のため算出不可",
+                }
+            )
+            continue
+
+        reduction = (base_per - spec_per) / base_per
+        passed = reduction >= 0.5
+        comparisons.append(
+            {
+                "model": ctx[0],
+                "effort": ctx[1],
+                "productionMode": ctx[2],
+                "baselineGroupId": baseline_group,
+                "buildspecGroupId": buildspec_group,
+                "baselineAcceptedArtifacts": base_acc,
+                "buildspecAcceptedArtifacts": spec_acc,
+                "baselineTokensPerAccepted": round(base_per, 6),
+                "buildspecTokensPerAccepted": round(spec_per, 6),
+                "reductionRatio": round(reduction, 6),
+                "status": "pass" if passed else "fail",
+                "passed": passed,
+                "reason": None,
+            }
+        )
+
+    if not comparisons or any(item["status"] == "insufficient-data" for item in comparisons):
+        status = "insufficient-data"
+    elif all(item["passed"] for item in comparisons):
+        status = "pass"
+    else:
+        status = "fail"
+    return {
+        "criterion": "受理成果あたり入力+出力トークン 50%以上削減",
+        "baselineGroupId": baseline_group,
+        "buildspecGroupId": buildspec_group,
+        "status": status,
+        "passed": status == "pass",
+        "comparisons": comparisons,
+    }
+
+
+def _summarize_nfr2b_side(
+    rows: list[dict[str, Any]], timing_map: dict[str, dict[str, Any]]
+) -> dict[str, Any]:
+    ordered = sorted(
+        rows,
+        key=lambda item: datetime.fromisoformat(
+            item["recordedAt"].replace("Z", "+00:00")
+        ).astimezone(UTC),
+    )
+    artifact_outcomes: dict[str, str] = {}
+    accepted_rows: list[dict[str, Any]] = []
+    for row in ordered:
+        art_id = row["artifactId"]
+        if art_id is not None and row["qualityOutcome"] != "unknown":
+            artifact_outcomes[art_id] = row["qualityOutcome"]
+    accepted_ids = {aid for aid, outcome in artifact_outcomes.items() if outcome == "accepted"}
+    accepted_rows = [row for row in ordered if row["artifactId"] in accepted_ids]
+    if not accepted_ids or not accepted_rows:
+        return {
+            "complete": False,
+            "acceptedArtifactCount": 0,
+            "llmSeconds": None,
+            "generationSeconds": None,
+            "assetSeconds": None,
+            "firstDisplaySeconds": None,
+            "totalSeconds": None,
+            "assetCacheHit": None,
+            "chromiumVersion": None,
+            "webglRenderer": None,
+            "reason": "受理成果物がないため判定不可",
+        }
+
+    llm_vals: list[float] = []
+    gen_vals: list[float] = []
+    for row in ordered:
+        entry = timing_map.get(row["attemptId"])
+        if not isinstance(entry, dict):
+            return {
+                "complete": False,
+                "acceptedArtifactCount": len(accepted_ids),
+                "llmSeconds": None,
+                "generationSeconds": None,
+                "assetSeconds": None,
+                "firstDisplaySeconds": None,
+                "totalSeconds": None,
+                "assetCacheHit": None,
+                "chromiumVersion": None,
+                "webglRenderer": None,
+                "reason": "4区間時間記録が不足しています",
+            }
+        llm_v = _finite_non_negative(entry.get("llmSeconds"))
+        gen_v = _finite_non_negative(entry.get("generationSeconds"))
+        if llm_v is None or gen_v is None:
+            return {
+                "complete": False,
+                "acceptedArtifactCount": len(accepted_ids),
+                "llmSeconds": llm_v,
+                "generationSeconds": gen_v,
+                "assetSeconds": None,
+                "firstDisplaySeconds": None,
+                "totalSeconds": None,
+                "assetCacheHit": entry.get("assetCacheHit"),
+                "chromiumVersion": entry.get("chromiumVersion"),
+                "webglRenderer": entry.get("webglRenderer"),
+                "reason": "llmSeconds または generationSeconds が未実測です",
+            }
+        llm_vals.append(llm_v)
+        gen_vals.append(gen_v)
+
+    final_entry = timing_map.get(accepted_rows[-1]["attemptId"], {})
+    asset_v = _finite_non_negative(final_entry.get("assetSeconds"))
+    disp_v = _finite_non_negative(final_entry.get("firstDisplaySeconds"))
+    llm_sum = round(sum(llm_vals), 6)
+    gen_sum = round(sum(gen_vals), 6)
+    if asset_v is None or disp_v is None:
+        return {
+            "complete": False,
+            "acceptedArtifactCount": len(accepted_ids),
+            "llmSeconds": llm_sum,
+            "generationSeconds": gen_sum,
+            "assetSeconds": asset_v,
+            "firstDisplaySeconds": disp_v,
+            "totalSeconds": None,
+            "assetCacheHit": final_entry.get("assetCacheHit"),
+            "chromiumVersion": final_entry.get("chromiumVersion"),
+            "webglRenderer": final_entry.get("webglRenderer"),
+            "reason": "assetSeconds または firstDisplaySeconds が未実測です",
+        }
+    total = round(llm_sum + gen_sum + asset_v + disp_v, 6)
+    return {
+        "complete": True,
+        "acceptedArtifactCount": len(accepted_ids),
+        "llmSeconds": llm_sum,
+        "generationSeconds": gen_sum,
+        "assetSeconds": round(asset_v, 6),
+        "firstDisplaySeconds": round(disp_v, 6),
+        "totalSeconds": total,
+        "assetCacheHit": final_entry.get("assetCacheHit"),
+        "chromiumVersion": final_entry.get("chromiumVersion"),
+        "webglRenderer": final_entry.get("webglRenderer"),
+        "reason": None,
+    }
+
+
+def _evaluate_nfr2b(
+    attempts: list[dict[str, Any]],
+    timing_map: dict[str, dict[str, Any]],
+    baseline_group: str,
+    buildspec_group: str,
+) -> dict[str, Any]:
+    buckets: dict[tuple[str, str, str, str], dict[str, list[dict[str, Any]]]] = defaultdict(
+        lambda: defaultdict(list)
+    )
+    for row in attempts:
+        gid = row["comparisonGroupId"]
+        if gid in {baseline_group, buildspec_group}:
+            ctx = (row["model"], row["effort"], row["productionMode"], row["taskId"])
+            buckets[ctx][gid].append(row)
+
+    comparisons = []
+    for ctx in sorted(buckets):
+        pair = buckets[ctx]
+        if baseline_group not in pair or buildspec_group not in pair:
+            continue
+        base_side = _summarize_nfr2b_side(pair[baseline_group], timing_map)
+        spec_side = _summarize_nfr2b_side(pair[buildspec_group], timing_map)
+        if not base_side["complete"] or not spec_side["complete"] or not base_side["totalSeconds"]:
+            comparisons.append(
+                {
+                    "model": ctx[0],
+                    "effort": ctx[1],
+                    "productionMode": ctx[2],
+                    "taskId": ctx[3],
+                    "baseline": base_side,
+                    "buildspec": spec_side,
+                    "totalTimeRatio": None,
+                    "status": "insufficient-data",
+                    "passed": False,
+                }
+            )
+            continue
+        ratio = spec_side["totalSeconds"] / base_side["totalSeconds"]
+        passed = ratio <= 0.5
+        comparisons.append(
+            {
+                "model": ctx[0],
+                "effort": ctx[1],
+                "productionMode": ctx[2],
+                "taskId": ctx[3],
+                "baseline": base_side,
+                "buildspec": spec_side,
+                "totalTimeRatio": round(ratio, 6),
+                "status": "pass" if passed else "fail",
+                "passed": passed,
+            }
+        )
+
+    if not comparisons or any(item["status"] == "insufficient-data" for item in comparisons):
+        status = "insufficient-data"
+    elif all(item["passed"] for item in comparisons):
+        status = "pass"
+    else:
+        status = "fail"
+    return {
+        "criterion": "同一モデル・effort・課題で4区間総時間 50%以下",
+        "baselineGroupId": baseline_group,
+        "buildspecGroupId": buildspec_group,
+        "status": status,
+        "passed": status == "pass",
+        "comparisons": comparisons,
+    }
+
+
+def _evaluate_nfr5(attempts: list[dict[str, Any]], small_model_group: str) -> dict[str, Any]:
+    rows = [row for row in attempts if row["comparisonGroupId"] == small_model_group]
+    if not rows:
+        return {
+            "criterion": "小型モデル群での受理成果数・課題別達成状況",
+            "smallModelGroupId": small_model_group,
+            "status": "insufficient-data",
+            "passed": False,
+            "attemptCount": 0,
+            "acceptedArtifactCount": 0,
+            "unknownQualityAttemptCount": 0,
+            "tasks": [],
+            "byModel": [],
+        }
+
+    ordered = sorted(
+        rows,
+        key=lambda item: datetime.fromisoformat(
+            item["recordedAt"].replace("Z", "+00:00")
+        ).astimezone(UTC),
+    )
+    by_task: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    by_model: dict[tuple[str, str, str], list[dict[str, Any]]] = defaultdict(list)
+    for row in ordered:
+        by_task[row["taskId"]].append(row)
+        by_model[(row["model"], row["effort"], row["productionMode"])].append(row)
+
+    task_summaries = []
+    all_accepted: set[str] = set()
+    for task_id in sorted(by_task):
+        trows = by_task[task_id]
+        outcomes: dict[str, str] = {}
+        for row in trows:
+            if row["artifactId"] is not None and row["qualityOutcome"] != "unknown":
+                outcomes[row["artifactId"]] = row["qualityOutcome"]
+        accepted = sorted(aid for aid, out in outcomes.items() if out == "accepted")
+        rejected = sorted(aid for aid, out in outcomes.items() if out == "rejected")
+        unknown_count = sum(row["qualityOutcome"] == "unknown" for row in trows)
+        all_accepted.update(accepted)
+        task_summaries.append(
+            {
+                "taskId": task_id,
+                "attemptCount": len(trows),
+                "acceptedArtifacts": accepted,
+                "acceptedArtifactCount": len(accepted),
+                "rejectedArtifactCount": len(rejected),
+                "unknownQualityAttemptCount": unknown_count,
+                "achieved": len(accepted) > 0,
+            }
+        )
+
+    model_summaries = []
+    for ctx in sorted(by_model):
+        mrows = by_model[ctx]
+        outcomes = {}
+        for row in mrows:
+            if row["artifactId"] is not None and row["qualityOutcome"] != "unknown":
+                outcomes[row["artifactId"]] = row["qualityOutcome"]
+        accepted = sorted(aid for aid, out in outcomes.items() if out == "accepted")
+        model_summaries.append(
+            {
+                "model": ctx[0],
+                "effort": ctx[1],
+                "productionMode": ctx[2],
+                "attemptCount": len(mrows),
+                "acceptedArtifacts": accepted,
+                "acceptedArtifactCount": len(accepted),
+                "unknownQualityAttemptCount": sum(
+                    row["qualityOutcome"] == "unknown" for row in mrows
+                ),
+            }
+        )
+
+    if all(item["achieved"] for item in task_summaries):
+        status = "pass"
+    elif any(
+        not item["achieved"] and item["unknownQualityAttemptCount"] > 0 for item in task_summaries
+    ):
+        status = "insufficient-data"
+    else:
+        status = "fail"
+
+    return {
+        "criterion": "小型モデル群での受理成果数・課題別達成状況",
+        "smallModelGroupId": small_model_group,
+        "status": status,
+        "passed": status == "pass",
+        "attemptCount": len(rows),
+        "acceptedArtifactCount": len(all_accepted),
+        "unknownQualityAttemptCount": sum(row["qualityOutcome"] == "unknown" for row in rows),
+        "tasks": task_summaries,
+        "byModel": model_summaries,
+    }
+
+
+def aggregate(
+    document: Any,
+    *,
+    timings: dict[str, Any] | None = None,
+    baseline_group: str = DEFAULT_BASELINE_GROUP,
+    buildspec_group: str = DEFAULT_BUILDSPEC_GROUP,
+    small_model_group: str = DEFAULT_SMALL_MODEL_GROUP,
+) -> dict[str, Any]:
     attempts = _validate(document)
+    timing_map = _load_timing_map(attempts, timings)
     groups: dict[tuple[str, str, str, str], list[dict[str, Any]]] = defaultdict(list)
     for row in attempts:
         groups[_attempt_group(row)].append(row)
@@ -321,6 +751,11 @@ def aggregate(document: Any) -> dict[str, Any]:
         "recordType": "usage-summary",
         "attemptCount": len(attempts),
         "groups": summaries,
+        "nfr": {
+            "nfr4": _evaluate_nfr4(summaries, baseline_group, buildspec_group),
+            "nfr2b": _evaluate_nfr2b(attempts, timing_map, baseline_group, buildspec_group),
+            "nfr5": _evaluate_nfr5(attempts, small_model_group),
+        },
     }
 
 
@@ -361,10 +796,39 @@ def _accepted_only(rows: list[dict[str, Any]], accepted: list[str]) -> dict[str,
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("record", type=Path, help="usage記録JSONのパス")
+    parser.add_argument(
+        "--timings", type=Path, default=None, help="NFR2b 4区間時間記録JSONのパス（任意）"
+    )
+    parser.add_argument(
+        "--baseline-group",
+        default=DEFAULT_BASELINE_GROUP,
+        help="NFR比較のベースライン群ID",
+    )
+    parser.add_argument(
+        "--buildspec-group",
+        default=DEFAULT_BUILDSPEC_GROUP,
+        help="NFR比較のBuildSpec群ID",
+    )
+    parser.add_argument(
+        "--small-model-group",
+        default=DEFAULT_SMALL_MODEL_GROUP,
+        help="NFR5の小型モデル群ID",
+    )
     args = parser.parse_args()
     try:
         document = json.loads(args.record.read_text(encoding="utf-8"))
-        result = aggregate(document)
+        timings = (
+            json.loads(args.timings.read_text(encoding="utf-8"))
+            if args.timings is not None
+            else None
+        )
+        result = aggregate(
+            document,
+            timings=timings,
+            baseline_group=args.baseline_group,
+            buildspec_group=args.buildspec_group,
+            small_model_group=args.small_model_group,
+        )
     except (OSError, json.JSONDecodeError, ValueError) as error:
         print(f"使用量記録エラー: {error}", file=sys.stderr)
         return 2
