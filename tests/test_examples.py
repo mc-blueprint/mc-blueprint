@@ -9,6 +9,7 @@ import pytest
 from mcblueprint import blockdata, components
 from mcblueprint.cli import EXIT_OK, main
 from mcblueprint.generator import generate
+from mcblueprint.importers import read_schematic
 from mcblueprint.loader import load_blueprint, load_blueprint_dict, read_blueprint_json
 from mcblueprint.validator import validate
 
@@ -113,3 +114,38 @@ def test_versions_command(capsys: pytest.CaptureFixture[str]) -> None:
     rows = json.loads(capsys.readouterr().out)["versions"]
     assert [row["version"] for row in rows] == blockdata.supported_versions()
     assert all(row["blocks"] > 1000 for row in rows)
+
+
+@pytest.mark.parametrize("version", blockdata.supported_versions())
+@pytest.mark.parametrize("path", EXAMPLES, ids=lambda p: p.name)
+def test_example_strict_validate_build_and_roundtrip_both_formats(
+    path: Path, version: str, tmp_path: Path
+) -> None:
+    assert main(["validate", str(path), "--strict", "--minecraft-version", version]) == EXIT_OK
+    registry = blockdata.load_block_data(version)
+    raw = read_blueprint_json(path)
+    raw["minecraftVersion"] = version
+    blueprint = load_blueprint_dict(raw)
+    volume = generate(blueprint)
+    expected_cells = {
+        tuple((pos - blueprint.origin).to_list()): registry.complete(state).to_string()
+        for pos, state in volume
+        if state.id != "minecraft:air"
+    }
+    assert expected_cells
+    expected_dv = blockdata.data_version(version)
+    for fmt in ("schem", "litematic"):
+        out = tmp_path / f"{path.stem}-{version}.{fmt}"
+        cmd = [
+            "build", str(path), "--format", fmt,
+            "--minecraft-version", version, "-o", str(out),
+        ]
+        assert main(cmd) == EXIT_OK
+        imported = read_schematic(out)
+        assert imported.data_version == expected_dv
+        actual_cells = {
+            tuple((pos + imported.offset).to_list()): registry.complete(state).to_string()
+            for pos, state in imported.volume
+            if state.id != "minecraft:air"
+        }
+        assert actual_cells == expected_cells
