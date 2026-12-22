@@ -428,8 +428,10 @@ def run(argv: list[str] | None = None) -> int:
                         help="結果記録の保存先（配色別の記録にも指定）")
     parser.add_argument("--case", help="固定case idで絞り込む")
     parser.add_argument("--limit", type=int, help="先頭から指定件数だけ実行する")
-    parser.add_argument("--workers", type=int, choices=range(1, 5), default=4)
+    parser.add_argument("--workers", type=int, default=4)
     args = parser.parse_args(argv)
+    if args.workers < 1:
+        parser.error("--workers は1以上を指定してください")
     if args.limit is not None and args.limit < 1:
         parser.error("--limit は1以上を指定してください")
 

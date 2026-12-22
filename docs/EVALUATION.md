@@ -411,10 +411,22 @@ medium/huge・seed 42/73/101・4つのMinecraft版・schem/litematicの576条件
 make/buildの配置hash、指標・診断、5段階resumeとeditsの一致を保存する。
 配色パックは `--colorpack <path> --record <path>` で配色別の記録先を指定して差し替え、
 `--case <case-id>` と `--limit <件数>` で条件を絞れる。
-既定の並列数は4で、`--workers 1..4` で調整する。各条件の完了時に記録を原子的に更新し、
+既定の並列数は4で、`--workers` に1以上を指定して調整する。各条件の完了時に記録を原子的に更新し、
 失敗時は生成途中のファイルを匿名化して `evaluation/artifacts/issue-263/failures/`
 へ保全する。結果は [`terrain-large.json`](../evaluation/records/terrain-large.json) から再開できる。
 
 この行列は配色を除く生成・出力・再開の接続確認であり、NFR2/3の性能判定や確定配色の最終判定は行わない。
 #263では地形・城郭・街並み・洞窟・地下都市の少数条件を実行する。全576条件の実行は#266で行う。
 #244ではG確定配色で再実行し、基準端末でNFR2/3を判定する。
+
+## H 最終統合の評価（Issue #244）
+
+固定要求文・必須条件と BuildSpec は [large-scale.json](../evaluation/cases/large-scale.json) にある。各条件の生成・検証結果は [terrain-large-colorpack-v1.json](../evaluation/records/terrain-large-colorpack-v1.json) の results を case、scale、seed、version、format で参照する。signature に配置・指標・診断・scene JSON の SHA-256、resume と edits に再開・編集の検証結果を記録する。生成物と scene 自体は一時領域で検証し、記録には保持していないため、必要な成果は固定入力から再生成する。
+
+基準 commit `46b5e6f`、Linux / Python 3.12.3、同梱の実配色パック v1.0.0 で12ケース×2規模×3 seed×4版×2形式を新規実行し、全576条件が合格した。欠け・重複はなく、既存結果の再利用は0件。記録ファイルの SHA-256 は `fe1fc9026c8d6ebe18322e53c5152cd7e7a51ba5cddc0b4bd57b3b9f15d7f687`。
+
+I から参照する要求と case ID は、城「中世風の巨大な城を設計する。」が `castle-medieval`、街「中世の街並みを設計する。」が `town-medieval`、洞窟「入口から到達可能な巨大洞窟を設計する。」が `cave`、地下都市「巨大洞窟に中世の地下都市を設計する。」が `underground-city-medieval` である。山岳と島の地形は、起伏と侵食の各設定を固定した `terrain-mountain-*` と `terrain-island-*` を参照する。各行の `inputSha256` は固定入力、`actualInputSha256` は実行入力、`signature.scene_json_sha256` は scene の照合先を表す。形式別の生成結果は `makeCode`・`buildCode`・`buildMatches` を確認する。
+
+基準端末での性能測定の手順と結果は [PERFORMANCE.md](PERFORMANCE.md) を参照する。NFR2 は medium の大規模12条件中10条件、huge の12条件すべてが達成し、城と街の medium が未達だった。対照の塔 medium も未達であり、NFR2 全体は未達である。NFR3 のピーク RSS は最大 252.078 MiB で基準を満たした。機能行列の成功を性能要件の達成と混同しない。
+
+表示・Minecraft 実画面、人間による外観比較、モデル性能・トークン消費の実験は実施していない。機械的な機能検証はこれらの評価を示さない。
