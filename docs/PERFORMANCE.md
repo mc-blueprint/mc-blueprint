@@ -1,5 +1,50 @@
 # 性能測定
 
+## H14 NFR2/NFR3 基準端末測定（Issue #244）
+
+G 確定配色パック v1.0.0・語彙・lock と H 確定 patterns を固定した commit `46b5e6f` で、
+D68 / NFR1 想定端末相当の Linux 計算 VM（AMD EPYC 7B13 4 物理コア / 8 論理 CPU、
+物理メモリ 8,317,513,728 bytes ≒ 7.75 GiB、Swap 0 B、Ubuntu 24.04.5 LTS、Python 3.12.3）
+において、他の負荷と競合しない完全直列実行で NFR2・NFR3 を測定した。
+
+対象は [large-scale.json](../evaluation/cases/large-scale.json) の全 12 ケース × medium
+（`64×48×64`）/ huge（`256×128×256`）の 24 条件（seed 42、1.21.11、schem）と、H01 対照の
+住宅・塔 medium / large の 4 条件（計 28 条件）。各条件を独立子プロセスで 3 回直列実行し、
+起動〜`make` 完了・worker JSON 出力までの壁時計時間と `/proc/self/status` の `VmHWM`
+（プロセス全体ピーク RSS）を [nfr-244-gce.json](../evaluation/records/nfr-244-gce.json) に
+保存した。全表・段別時間・分離 cProfile は [nfr-244-gce.md](../evaluation/records/nfr-244-gce.md) を参照。
+
+```bash
+python -X utf8 scripts/evaluate_nfr_244.py --suite nfr --repetitions 3 \
+  --record evaluation/records/nfr-244-gce.json --work benchmarks/.tmp/issue-244-nfr
+python -X utf8 scripts/evaluate_nfr_244.py --suite profile \
+  --case castle-medieval-medium --case town-medieval-medium --case tower-medium \
+  --case castle-medieval-huge --case town-medieval-huge \
+  --record evaluation/records/nfr-244-gce.json --work benchmarks/.tmp/issue-244-nfr
+```
+
+全 28 条件×3 反復（84 試行）が終了コード 0 で品質合格し、反復間の 4 種 hash（配置・指標・
+構造化診断・展開 scene）はすべて一致した。要件を緩和しない判定は次のとおり（D68 により
+NFR2 未達のため H は未完了）。
+
+| 区分 | 閾値 | 結果 | 判定 |
+| --- | --- | --- | --- |
+| NFR3（全 28 条件） | ピーク RSS ≤ 2 GiB（2,147,483,648 bytes） | H12 最大 176.6 MiB（`town-medieval-huge`）、対照含む最大 252.1 MiB（`tower-large`） | **合格** |
+| NFR2 huge（H12 全 12 条件） | 中央値 ≤ 120.0 秒 | 58.158 秒（`cave`）〜 93.725 秒（`town-medieval`）、全 36 試行が 120 秒以下 | **合格** |
+| NFR2 medium（H12 全 12 条件） | 中央値 ≤ 10.0 秒 | 10/12 合格、2 条件未達：`castle-medieval-medium` **14.959 秒**、`town-medieval-medium` **16.266 秒** | **未達** |
+| NFR2 medium（H01 対照） | 中央値 ≤ 10.0 秒 | `house-medium` 4.707 秒（合格）、`tower-medium` **18.070 秒**（未達） | **未達** |
+
+未達 3 条件の分離 cProfile では、いずれも `Materialize・検証` 区間に含まれる
+`validator.py:validate_schema` が最大支配要因だった（`castle-medieval-medium` 15.400 秒 / 44.6%、
+`town-medieval-medium` 24.710 秒 / 59.0%、`tower-medium` 17.009 秒 / 41.4%）。
+加えて `tower-medium` では 8 階分の経路探索を行う `traversal.py:route`（9.190 秒 / Critic 区間 4.213 秒）が
+第 2 要因だった。次の改善候補は Operation 型別ディスパッチによるスキーマ検証の探索範囲削減
+（エラー内容・順序は維持）、`traversal.py:route` の立位・ブロック分類キャッシュ、
+`scene.py:_source_descriptor` の正規化キャッシュである。
+
+本測定はヘッドレス計算 VM 上の生成・評価処理のみを対象とし、3D viewer 表示・初回表示/fps、
+Minecraft 実画面確認、人間評価、モデル性能実験は未実施である。
+
 ## NFR2の時間残差（Issue #261）
 
 `scripts/evaluate_region_performance.py` は `--base`・`--record`・`--work` で比較元commit、
