@@ -6,6 +6,7 @@ import copy
 import json
 import os
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
 from typing import Any
 
@@ -68,13 +69,25 @@ DEFAULTS: dict[str, Any] = {
 }
 
 
+@cache
 def load_schema(name: str) -> dict[str, Any]:
     return json.loads((Path(__file__).parent / "schema" / name).read_text(encoding="utf-8"))
 
 
+@cache
+def _schema_validator(name: str) -> Draft202012Validator:
+    return Draft202012Validator(load_schema(name))
+
+
+def _validator_for_schema(schema: dict[str, Any]) -> Draft202012Validator:
+    if schema is load_schema("config.schema.json"):
+        return _schema_validator("config.schema.json")
+    return Draft202012Validator(schema)
+
+
 def validate_schema(data: Any, schema: dict[str, Any], label: str = "設定") -> None:
     errors = sorted(
-        Draft202012Validator(schema).iter_errors(data),
+        _validator_for_schema(schema).iter_errors(data),
         key=lambda e: list(map(str, e.absolute_path)),
     )
     if errors:

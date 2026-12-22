@@ -935,3 +935,58 @@ def test_templates_and_help_match_resolve(tmp_path, capsys):
     for topic in ("buildspec", "operations", "materials", "resume"):
         assert main(["help", topic]) == 0
         assert "docs/" in capsys.readouterr().out
+
+
+def test_make_reuses_prefetched_plan_and_preserves_resume_and_stage_errors(tmp_path, monkeypatch):
+    real_plan = pipeline.plan_buildspec
+    calls = []
+
+    def spy_plan(resolved):
+        calls.append(resolved.buildspec["archetype"])
+        return real_plan(resolved)
+
+    monkeypatch.setattr(pipeline, "plan_buildspec", spy_plan)
+    source = tmp_path / "terrain.yaml"
+    source.write_text(yaml.safe_dump({
+        "formatVersion": 1,
+        "minecraftVersion": "1.21.11",
+        "archetype": "terrain",
+        "style": "medieval",
+        "scale": "tiny",
+        "size": [24, 24, 24],
+        "seed": 42,
+        "site": {"terrain": "hill", "biome": "plains"},
+        "config": {"preview": {"enabled": False}},
+    }), encoding="utf-8")
+    stages = []
+    out = tmp_path / "terrain.schem"
+    result = pipeline.make(source, output=out, emit=["resolve"], stage_hook=stages.append)
+    assert result.code in (0, 3)
+    assert len(calls) == 1
+    assert stages[:2] == ["Resolve", "Site/Massing/Detail"]
+
+    # resolve チェックポイントからの再開時は検証順序・再計画・出力を維持する
+    calls.clear()
+    resumed_out = tmp_path / "terrain-resumed.schem"
+    resumed = pipeline.make(
+        source, output=resumed_out, resume=tmp_path / "terrain.resolve.json",
+    )
+    assert resumed.code == result.code
+    assert len(calls) == 2
+    assert cells(resumed_out) == cells(out)
+
+    # 壊れたチェックポイントでの再開は Resume 段階のエラーを維持する
+    broken = tmp_path / "broken.resolve.json"
+    broken.write_text("{}", encoding="utf-8")
+    with pytest.raises(pipeline.PipelineError) as exc:
+        pipeline.make(source, output=tmp_path / "broken.schem", resume=broken)
+    assert exc.value.stage == "Resume"
+
+    # Resolve 段での計画失敗は Resolve 段階のエラーを維持する
+    def fail_plan(_resolved):
+        raise BlueprintError("計画失敗")
+
+    monkeypatch.setattr(pipeline, "plan_buildspec", fail_plan)
+    with pytest.raises(pipeline.PipelineError) as exc:
+        pipeline.make(source, output=tmp_path / "fail.schem")
+    assert exc.value.stage == "Resolve"

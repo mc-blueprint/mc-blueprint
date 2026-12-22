@@ -221,15 +221,18 @@ def _measure(data: dict[str, Any], stage: str, memory: bool) -> tuple[float, int
 
 
 def _reset_caches() -> None:
-    from mcblueprint import blockdata, preview, schema
+    from mcblueprint import blockdata, config, preview, schema, validator
 
     blockdata._versions.cache_clear()
     blockdata._read_block_data.cache_clear()
     blockdata.load_block_data.cache_clear()
+    config.load_schema.cache_clear()
+    config._schema_validator.cache_clear()
     preview._block_color.cache_clear()
     preview._material_colors.cache_clear()
     schema.load_schema.cache_clear()
     schema.load_component_schema.cache_clear()
+    validator._schema_bundle.cache_clear()
 
 
 def _single_pass(path: Path, output_dir: Path) -> None:

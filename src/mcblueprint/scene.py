@@ -15,13 +15,16 @@ from mcblueprint.errors import BlueprintError
 from mcblueprint.exporters._spool import RegionSpool
 from mcblueprint.model.blueprint import Blueprint
 from mcblueprint.model.vec import AABB
-from mcblueprint.plan_contract import building_for_element
+from mcblueprint.plan_contract import building_for_element, plan_buildings
 from mcblueprint.volume import EMPTY_ATTRIBUTES
 
 
 def capture_sources(regions, bounds: AABB, path: Path, context: dict,
                     table: dict[int, dict]):
     """weather後のcore属性を一時spoolへ退避し、同じregionをblock spoolへ渡す。"""
+    massing = context.get("massing", {})
+    buildings = plan_buildings(massing) if massing else ()
+    building_cache: dict[str, dict | None] = {}
     with path.open("w+b") as stream:
         stream.truncate(bounds.volume * 4)
         for region in regions:
@@ -38,8 +41,13 @@ def capture_sources(regions, bounds: AABB, path: Path, context: dict,
                     for index in np.unique(indices):
                         if index not in source_ids:
                             attr = region.volume._attribute_palette[int(index)]
-                            descriptor = (_source_descriptor(attr, context)
-                                          if attr != EMPTY_ATTRIBUTES else None)
+                            descriptor = (
+                                _source_descriptor(
+                                    attr, context,
+                                    buildings=buildings, building_cache=building_cache,
+                                )
+                                if attr != EMPTY_ATTRIBUTES else None
+                            )
                             ident = 0
                             if descriptor is not None:
                                 raw = json.dumps(descriptor, ensure_ascii=False, sort_keys=True,
@@ -61,7 +69,9 @@ def capture_sources(regions, bounds: AABB, path: Path, context: dict,
             yield region
 
 
-def _source_descriptor(attr, context: dict) -> dict | None:
+def _source_descriptor(
+    attr, context: dict, *, buildings=None, building_cache: dict[str, dict | None] | None = None,
+) -> dict | None:
     if not (attr.element or attr.source or attr.operation):
         return None
     descriptor = {}
@@ -72,8 +82,23 @@ def _source_descriptor(attr, context: dict) -> dict | None:
         descriptor["label"] = attr.source
     if attr.operation:
         descriptor["path"] = attr.operation
-    massing = context.get("massing", {})
-    building = building_for_element(massing, attr.element) if massing and attr.element else None
+    building = None
+    if attr.element:
+        if buildings is not None:
+            if building_cache is not None and attr.element in building_cache:
+                building = building_cache[attr.element]
+            else:
+                building = next(
+                    (b for b in buildings if attr.element == b["element"]
+                     or attr.element.startswith(b["element"] + ".")),
+                    None,
+                )
+                if building_cache is not None:
+                    building_cache[attr.element] = building
+        else:
+            massing = context.get("massing", {})
+            if massing:
+                building = building_for_element(massing, attr.element)
     if building is not None:
         descriptor["element"] = building["element"]
         descriptor["params"] = sorted(building["params"])

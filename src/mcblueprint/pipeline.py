@@ -338,15 +338,37 @@ class _SpoolWindow:
         self.rows: OrderedDict[tuple[int, int], np.ndarray] = OrderedDict()
         self.max_rows = max_rows
         self.core = spool.bounds
+        b = spool.bounds
+        self._min_x, self._min_y, self._min_z = b.min.x, b.min.y, b.min.z
+        self._max_x, self._max_y, self._max_z = b.max.x, b.max.y, b.max.z
+        self._size_x = b.size.x
+        self._palette = spool.palette
 
     def bounds(self):
         return self.spool.bounds
 
     def get(self, pos):
-        if not self.spool.bounds.contains(pos):
+        return self.get_xyz(pos.x, pos.y, pos.z)
+
+    def get_index_xyz(self, x: int, y: int, z: int) -> int:
+        if not (
+            self._min_x <= x <= self._max_x
+            and self._min_y <= y <= self._max_y
+            and self._min_z <= z <= self._max_z
+        ):
+            return 0
+        row = self._row(y, z)
+        return int(row[x - self._min_x])
+
+    def get_xyz(self, x: int, y: int, z: int):
+        if not (
+            self._min_x <= x <= self._max_x
+            and self._min_y <= y <= self._max_y
+            and self._min_z <= z <= self._max_z
+        ):
             return None
-        row = self._row(pos.y, pos.z)
-        return self.spool.palette[row[pos.x - self.spool.bounds.min.x]]
+        row = self._row(y, z)
+        return self._palette[row[x - self._min_x]]
 
     def _row(self, y, z):
         key = y, z
@@ -615,9 +637,10 @@ def make(
         locks.enter_context(lock_paths(source, out))
         if source.read_bytes() != original:
             raise PipelineError(stage, "ロック取得中に入力が変更されています", 2)
+        prefetched_plan = None
         if (resolved.buildspec["archetype"] not in ("house", "tower")
                 or terrain_source in SUPPORTED_TERRAINS[2:]):
-            plan_buildspec(resolved)
+            prefetched_plan = plan_buildspec(resolved)
         colorpack = load_colorpack()
         expected = {"environment": _environment(colorpack=colorpack), "input": {
             "path": str(source), "basePath": str(source.parent),
@@ -673,7 +696,11 @@ def make(
             stage = "Site/Massing/Detail"
             if stage_hook:
                 stage_hook(stage)
-            plan = plan_buildspec(ResolveResult(**context["resolved"]))
+            plan = (
+                prefetched_plan
+                if resume is None and prefetched_plan is not None
+                else plan_buildspec(ResolveResult(**context["resolved"]))
+            )
             terrain_snapshot = plan.terrain_snapshot
             context.update(site=plan.site, massing=plan.massing, detail=plan.detail,
                            plannedBlueprint=plan.blueprint, palette=plan.palette)
@@ -815,7 +842,7 @@ def make(
             accumulator = None
             del critic_plan
             with spool.path.open("rb") as stream:
-                max_rows = max(1, min(128, int(budget // (bounds.size.x * 4 + 256) // 8)))
+                max_rows = max(1, min(4096, int(budget // (bounds.size.x * 4 + 256) // 8)))
                 window = _SpoolWindow(spool, stream, max_rows)
                 failed, lines, metrics, structured = _evaluate(
                     window, blueprint, context, source, max_nodes=max(1, int(budget // 2 // 2048)),
