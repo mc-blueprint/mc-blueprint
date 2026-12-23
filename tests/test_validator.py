@@ -248,3 +248,114 @@ class TestFormat:
     def test_plural(self) -> None:
         errors = [ValidationError("", "a."), ValidationError("x", "b.")]
         assert format_errors(errors).endswith("\n\n2 errors found.")
+
+
+class TestSchemaValidatorEquivalence:
+    """静的展開・型別ディスパッチ結果が元のDraft202012Validatorと完全一致することを検証する。"""
+
+    @staticmethod
+    def _reference_validate_schema(
+        data: Any, *, component: bool = False
+    ) -> list[ValidationError]:
+        from jsonschema import Draft202012Validator
+
+        from mcblueprint.schema import load_component_schema, load_schema
+        from mcblueprint.validator import _convert_schema_error, _dedupe
+
+        schema = load_component_schema() if component else load_schema()
+        validator = Draft202012Validator(schema)
+        errors = [_convert_schema_error(err, data) for err in validator.iter_errors(data)]
+        return _dedupe(sorted(errors, key=lambda e: e.path))
+
+    @pytest.mark.parametrize(
+        ("data", "component"),
+        [
+            pytest.param([], False, id="non-object-list"),
+            pytest.param("bad", False, id="non-object-str"),
+            pytest.param(bp(123), False, id="op-non-object"),
+            pytest.param(bp({"position": [0, 0, 0], "block": "stone"}), False, id="missing-type"),
+            pytest.param(bp({"type": "unknown_op", "extra": 1}), False, id="unknown-type"),
+            pytest.param(
+                {
+                    "formatVersion": 1,
+                    "minecraftVersion": "1.21.11",
+                    "name": "empty",
+                    "operations": [],
+                },
+                False,
+                id="empty-operations",
+            ),
+            pytest.param(
+                bp(
+                    {
+                        "type": "repeat",
+                        "count": 0,
+                        "offset": [1, 0, 0],
+                        "operations": [
+                            {"type": "mirror", "axis": "w", "at": 0.3, "operations": [
+                                {"type": "set", "position": [0, 0], "block": "Bad", "extra": 1},
+                                {"type": "nope"},
+                                42,
+                            ]},
+                        ],
+                    }
+                ),
+                False,
+                id="nested-multiple-errors",
+            ),
+            pytest.param(
+                bp(
+                    {
+                        "type": "building_junction",
+                        "element": "j#1",
+                        "owner": "j#1",
+                        "buildings": [
+                            {"type": "set", "position": [0, 0, 0], "block": "stone"},
+                            {"type": "building", "position": [0, 0, 0]},
+                            {"type": "nope"},
+                            123,
+                        ],
+                        "parts": [{"element": "b#1", "shape": "triangle"}],
+                        "contacts": [],
+                        "passages": [],
+                        "nodes": [],
+                        "roofPolicy": "invalid",
+                        "wall": "Stone",
+                        "frame": "stone",
+                        "floor": "stone",
+                        "stairs": "oak_stairs",
+                    }
+                ),
+                False,
+                id="building-junction-violations",
+            ),
+            pytest.param(
+                {
+                    "formatVersion": 1,
+                    "name": "comp",
+                    "minecraftVersion": "1.21.11",
+                    "operations": [
+                        {"type": "translate", "offset": [1, 2], "operations": [
+                            {"type": "fill", "from": [0, 0, 0]},
+                        ]},
+                    ],
+                },
+                True,
+                id="component-violations",
+            ),
+            pytest.param(
+                bp(
+                    {"type": "set", "block": "stone", "extra": 1},
+                    {"type": "cylinder", "center": [0, 0, 0], "radius": 0, "height": 0},
+                    {"type": "set", "position": [0, 0, 0], "block": "Stone"},
+                ),
+                False,
+                id="multiple-errors-sort-and-dedupe",
+            ),
+        ],
+    )
+    def test_matches_reference_validator(self, data: Any, component: bool) -> None:
+        actual = validate_schema(data, component=component)
+        expected = self._reference_validate_schema(data, component=component)
+        assert actual == expected
+        assert actual  # 異常系として少なくとも1件以上のエラーを返すこと

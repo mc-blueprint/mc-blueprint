@@ -1,4 +1,4 @@
-# MCBlueprint
+# mc-blueprint
 
 Codex や Claude Code などの AI コーディングエージェントに Minecraft の建築を設計させ、WorldEdit / Litematica で読み込める `.schem` を生成するツールキットです。
 
@@ -23,11 +23,11 @@ mcblueprint build      …… Operation を実行して .schem / .litematic を�
 - **宣言的な Blueprint JSON**: `fill` / `wall` / `cylinder` / `sphere` / `repeat` / `mirror` などの高レベルな Operation を組み合わせて建築を記述する。1 ブロックずつ座標を並べない。
 - **Palette**: 複数ブロックの重み付きランダム配置で壁面に質感を付ける。`seed` で結果を再現できる。
 - **AI が読める検証結果**: JSON パスと原因と値を 1 エラー 1 ブロックで全件表示し、AI が自分で修正できる。支えのないランタン・松明・ドアなどは警告として検出する。
-- **プレビュー画像**: 上面・立面・アイソメトリックの PNG を出力し、人間も AI も貼り付け前に形を確認できる。
+- **プレビュー画像**: 上面・立面・アイソメトリックの PNG を出力し、人間も AI も貼り付け前に形を確認できる。色は入力版の blockdata の面色中央値と plains の着色値を使用する。面色がない特殊描画などは blockdata の水の着色値・材質色で補完し、警告を表示する（[色の規則と制限](docs/ARCHITECTURE.md#95-previewpreviewpy)）。
 - **Import と diff**: 既存の `.schem` / `.litematic` を Blueprint に変換でき、2 つの Blueprint の生成結果を比較できる。
 - **AI 非依存**: Core は Codex / Claude Code に依存しない。両方に同じ Skill を同梱し、他のエージェントからも同じ CLI で使える。
 - **デザインプリセット**: 様式・材質・寸法規則を `designs/` のファイルにまとめ、名前で参照できる。
-- **部品**: 窓・門・街灯などを `components/` に置き、`component` Operation で回転して配置できる。
+- **部品**: `components/` の利用者部品と、同梱 patterns の `medieval.window` などのモジュールを `component` Operation で配置できる。様式と部品の正本は [mc-blueprint-patterns](https://github.com/mc-blueprint/mc-blueprint-patterns) です。
 - **既存の建築から**: `mcblueprint design` でゲーム内の建物の様式（Palette・階高・屋根・窓）をデザインプリセットに、`mcblueprint import --component` でパーツを部品に変換できる。
 - **Git で管理できる**: Blueprint JSON がソース、`.schem` は生成物。
 
@@ -48,11 +48,11 @@ Blueprint の `minecraftVersion` にはこのいずれかを書きます。別�
 ## インストール
 
 ```bash
-git clone https://github.com/rs0325/MCBlueprint.git
+git clone https://github.com/mc-blueprint/mc-blueprint.git
 ```
 
 ```bash
-cd MCBlueprint
+cd mc-blueprint
 ```
 
 ```bash
@@ -94,7 +94,7 @@ Blueprint の `origin` で指定した座標がプレイヤーの位置に重な
 直径 15、高さ 30 の中世風の石の塔を作って。4 階建てで、各階に窓を付けて。
 ```
 
-エージェントは同梱の `minecraft-blueprint` Skill に従って `blueprints/` に Blueprint JSON を書き、`mcblueprint validate` でエラーを直し、`mcblueprint build` で `output/` に `.schem` を生成します。詳細は [docs/AI_GUIDE.md](docs/AI_GUIDE.md) を参照してください。
+エージェントは新しい住宅・塔を同梱の `minecraft-blueprint` Skill に従って BuildSpec から生成し、診断に沿って調整します。Blueprint の細部修正には従来の直接編集手順を使います。詳細は [docs/AI_GUIDE.md](docs/AI_GUIDE.md) を参照してください。
 
 様式をそろえたいときは、`designs/` のデザインプリセット名を依頼に含めます（`medieval` / `japanese` / `modern` を同梱。自分のプリセットも追加できます）。
 
@@ -169,7 +169,7 @@ ERROR operations[4] (cylinder)
 | 構造 | `mirror`, `repeat`, `translate`, `rotate`（ネスト可） |
 | 編集 | `replace`, `copy` |
 | 建築 | `stairs`, `spiral_stairs`, `roof`, `pillar`, `doorway`, `window`, `arch`, `room`, `tower`, `bridge`, `gate`, `garden`, `path` |
-| 部品 | `component`（`components/<name>.json` を配置） |
+| 部品 | `component`（`components/<name>.json` または同梱モジュール名 `medieval.window` を配置） |
 
 ## ディレクトリ
 
@@ -199,7 +199,7 @@ schema/       Blueprint JSON Schema（エディタ補完用）
 - `arch` / `room` / `bridge` などの高レベル建築 Operation の追加
 - 複数 Minecraft バージョンのブロックデータ同梱
 
-進捗は [Issues](https://github.com/rs0325/MCBlueprint/issues) を参照してください。
+進捗は [Issues](https://github.com/mc-blueprint/mc-blueprint/issues) を参照してください。
 
 ## ライセンス
 

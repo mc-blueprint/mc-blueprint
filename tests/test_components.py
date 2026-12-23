@@ -283,15 +283,54 @@ class TestValidation:
 
 
 class TestBundled:
-    @pytest.mark.parametrize("name", ["lantern_post", "medieval_window", "arched_gate"])
-    def test_bundled_component_is_valid(self, name: str) -> None:
-        with components.component_search_paths([REPO_ROOT / "components"]):
-            assert (
-                validate(blueprint({"type": "component", "name": name, "position": [0, 0, 0]}))
-                == []
-            )
+    def test_resolution_listing_and_checking_share_namespaces(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+    ) -> None:
+        from mcblueprint.checking import check_component
 
-    def test_readme_lists_bundled_components(self) -> None:
-        readme = (REPO_ROOT / "components" / "README.md").read_text(encoding="utf-8")
-        for path in (REPO_ROOT / "components").glob("*.json"):
-            assert f"`{path.stem}`" in readme, path.stem
+        directory = tmp_path / "components"
+        write_component(directory / "medieval", "window", {**POST, "operations": []})
+        invalid = write_component(directory, "medieval.window", {**POST, "operations": []})
+        local = write_component(directory, "window", {**POST, "name": "和風の窓"})
+        monkeypatch.chdir(tmp_path)
+        bundled = components.PATTERNS_DIR / "medieval" / "window.json"
+        assert components.resolve("medieval.window") == bundled
+        assert components.resolve("window") == local
+        with components.component_search_paths([directory]):
+            bp = blueprint(
+                {"type": "component", "name": "window", "position": [0, 0, 0]},
+                {"type": "component", "name": "medieval.window", "position": [10, 0, 0]},
+            )
+            assert validate(bp) == []
+            placed = load_blueprint_dict(bp)
+            assert len(placed.operations[0].operations) == len(POST["operations"])
+            assert len(placed.operations[1].operations) == len(
+                components.load_component("medieval.window")["operations"]
+            )
+        assert main(["components", "--json"]) == EXIT_OK
+        rows = json.loads(capsys.readouterr().out)["components"]
+        listed = {row["name"]: row for row in rows}
+        assert len(rows) == len(listed)
+        for name, path in (("window", local), ("medieval.window", bundled)):
+            assert Path(listed[name]["path"]) == path
+            result = check_component(path, "1.21.11")
+            assert result.ok
+            assert listed[name]["size"] == result.size.to_list()
+        assert not check_component(invalid, "1.21.11").ok
+        assert main(["check", str(invalid)]) == EXIT_VALIDATION_ERROR
+        assert "operations" in capsys.readouterr().out
+
+    @pytest.mark.parametrize(
+        "name", ["medieval.lantern_post", "medieval.window", "medieval.arched_gate"]
+    )
+    def test_bundled_component_is_valid(self, name: str) -> None:
+        assert validate(blueprint({"type": "component", "name": name, "position": [0, 0, 0]})) == []
+
+    def test_cli_lists_bundled_modules(self, capsys: pytest.CaptureFixture[str]) -> None:
+        assert main(["components", "--json"]) == EXIT_OK
+        listed = json.loads(capsys.readouterr().out)["components"]
+        assert {item["name"] for item in listed} >= {
+            "medieval.lantern_post",
+            "medieval.window",
+            "medieval.arched_gate",
+        }

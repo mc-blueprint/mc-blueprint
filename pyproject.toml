@@ -3,7 +3,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "mcblueprint"
+name = "mc-blueprint"
 dynamic = ["version"]
 description = "AI コーディングエージェント向けの Minecraft 建築設計ツールキット。Blueprint JSON から .schem を生成する。"
 readme = "README.md"
@@ -19,13 +19,19 @@ classifiers = [
   "Topic :: Games/Entertainment",
 ]
 dependencies = [
+  "numpy>=1.26",
+  "pyfastnoiselite==0.0.7",
   "nbtlib>=2.0",
   "jsonschema>=4.18",
+  "PyYAML>=6.0",
 ]
 
 [project.optional-dependencies]
 preview = [
   "Pillow>=10.0",
+]
+render = [
+  "playwright==1.64.1",
 ]
 dev = [
   "pytest>=8.0",
@@ -37,8 +43,8 @@ dev = [
 mcblueprint = "mcblueprint.cli:main"
 
 [project.urls]
-Repository = "https://github.com/rs0325/MCBlueprint"
-Issues = "https://github.com/rs0325/MCBlueprint/issues"
+Repository = "https://github.com/mc-blueprint/mc-blueprint"
+Issues = "https://github.com/mc-blueprint/mc-blueprint/issues"
 
 [tool.hatch.version]
 path = "src/mcblueprint/__init__.py"

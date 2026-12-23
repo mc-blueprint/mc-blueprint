@@ -9,9 +9,9 @@ designs/local/*
 output/*
 !output/.gitkeep
 preview/
+evaluation/artifacts/
 
-# Minecraft data generator output (scripts/generate_block_data.py)
-generated/
+# Minecraft assets（再配布しない）
 *.jar
 
 # Python
@@ -21,6 +21,7 @@ __pycache__/
 venv/
 dist/
 build/
+benchmarks/.tmp/
 *.egg-info/
 .pytest_cache/
 .ruff_cache/

@@ -22,7 +22,7 @@ from mcblueprint.generator import generate
 from mcblueprint.loader import load_blueprint_dict
 from mcblueprint.model.vec import Vec3
 from mcblueprint.support import SupportWarning, check_support
-from mcblueprint.validator import validate
+from mcblueprint.validator import validate, validate_schema
 
 FENCED_JSON = re.compile(r"```json[^\n]*\n(.*?)```", re.S)
 DEFAULT_TARGETS = ("designs", "components")
@@ -36,6 +36,7 @@ class CheckResult:
     warnings: list[SupportWarning] = field(default_factory=list)
     size: Vec3 | None = None  # generated extent of a component
     description: str | None = None
+    name: str | None = None
 
     @property
     def ok(self) -> bool:
@@ -92,27 +93,69 @@ def check_preset(path: Path, version: str) -> CheckResult:
 # --- components ---------------------------------------------------------------
 
 
-def check_component(path: Path, version: str) -> CheckResult:
-    result = CheckResult(path, "component")
+def check_component(
+    path: Path, version: str, *, search_paths: tuple[Path, ...] | None = None
+) -> CheckResult:
+    """指定されたファイル自体を検査する。入れ子の参照だけを名前解決する。"""
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        return CheckResult(path, "component", [ValidationError("", f"Invalid JSON: {exc}")])
+    search = (
+        (path.resolve().parent, *components.default_search_paths())
+        if search_paths is None
+        else search_paths
+    )
+    from mcblueprint.materialize import _references, materialize
+
+    if isinstance(raw, dict) and list(_references(raw)):
+        from mcblueprint.pattern_checking import _module_registry, _schema, _validate
+
+        schema = _schema("pattern-module.schema.json")
+        errors = _validate(raw, schema, _module_registry(schema))
+        if errors:
+            return CheckResult(path, "component", errors)
+        try:
+            with components.component_search_paths(search):
+                raw = materialize(
+                    {**raw, "minecraftVersion": version}, style=raw["name"].split(".")[0],
+                ).blueprint
+            raw.pop("minecraftVersion")
+            raw.pop("seed", None)
+        except BlueprintError as exc:
+            return CheckResult(path, "component", [ValidationError("operations", str(exc))])
+    return check_component_data(path, version, raw, search)
+
+
+def check_component_data(
+    path: Path,
+    version: str,
+    raw: Any,
+    search_paths: tuple[Path, ...] | None = None,
+    *,
+    module_paths: tuple[Path, ...] | None = None,
+) -> CheckResult:
+    """部品データのスキーマ・参照・生成結果を検査する。
+
+    search_paths は単純名、module_paths はドット名の探索先（既定は同梱品）。
+    """
+    result = CheckResult(path, "component", validate_schema(raw, component=True))
+    if result.errors:
+        return result
     name = path.stem
     probe = _blueprint(
-        version, name, operations=[{"type": "component", "name": name, "position": [0, 0, 0]}]
+        version,
+        name,
+        **{key: raw[key] for key in ("palettes", "operations") if key in raw},
     )
-    search = (path.resolve().parent, *components.default_search_paths())
-    with components.component_search_paths(search):
-        errors = validate(probe)
-        strip = f"operations[0]<{name}>"
-        for err in errors:
-            rel = err.path
-            if rel.startswith(strip):
-                rel = rel[len(strip) :].lstrip(".")
-            elif rel.startswith("operations[0]"):
-                rel = rel[len("operations[0]") :].lstrip(".")
-            result.errors.append(ValidationError(rel, err.message, err.op_type, err.value))
-        if errors:
+    with components.component_search_paths(
+        components.default_search_paths() if search_paths is None else search_paths,
+        module_paths=module_paths,
+    ):
+        result.errors.extend(validate(probe))
+        if result.errors:
             return result
         try:
-            raw = components.load_component(name)
             volume = generate(load_blueprint_dict(probe))
         except BlueprintError as exc:
             result.errors.append(ValidationError("", f"{exc}."))
@@ -172,16 +215,13 @@ def check_paths(paths: Iterable[Path], version: str | None = None) -> list[Check
 
 
 def list_components(paths: Iterable[Path], version: str | None = None) -> list[CheckResult]:
-    """Every ``*.json`` directly inside ``paths`` (first hit per name wins), checked."""
+    """配置と同じ探索順で参照名を解決し、各ファイルを検査して返す。"""
     version = version or blockdata.supported_versions()[0]
-    seen: set[str] = set()
+    search = tuple(paths)
     results = []
-    for directory in paths:
-        if not directory.is_dir():
-            continue
-        for path in sorted(directory.glob("*.json")):
-            if path.stem in seen:
-                continue
-            seen.add(path.stem)
-            results.append(check_component(path, version))
+    with components.component_search_paths(search):
+        for name, path in components.iter_components():
+            result = check_component(path, version, search_paths=search)
+            result.name = name
+            results.append(result)
     return results

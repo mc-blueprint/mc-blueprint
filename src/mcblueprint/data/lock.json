@@ -1,0 +1,31 @@
+{
+  "patterns": {
+    "repository": "https://github.com/mc-blueprint/mc-blueprint-patterns",
+    "commit": "1783d4c74911f8681bb75c0e69b00e7c67b65e50",
+    "sha256": "a660b895d36db754fae85138cc22f67ef50594e70255309bb5d4ec02848d5ab1"
+  },
+  "blockdata": {
+    "repository": "https://github.com/mc-blueprint/mc-blueprint-blockdata",
+    "version": "1.0.0",
+    "commit": "88ac6cb2fa90a99c65edacd1713904649c17d1a6",
+    "sha256": {
+      "blockdata-1.21.11.json": "45ba4973d513fdeb80b390f397249c17c04e571267e29669f819785c6b3eee78",
+      "blockdata-26.1.2.json": "a4c97205d0c7cbdd2942ac7c0f257ff67aee7e2760fb9fc6368ae479623d7636",
+      "blockdata-26.2.json": "c9488087696deccfdcf0ef3adaa67760aac370181879670d74c938f5b489e79b",
+      "blockdata-26.3.json": "494ec7f67254f60899d11535e4042d4f65931abb6096a5b8fa8b058a06b893f8",
+      "blockdata.schema.json": "2164ace97b8c4a102057dae6161570f786a63304b506a1218035b5b6fc2cf4dc"
+    }
+  },
+  "colorpack": {
+    "repository": "https://github.com/mc-blueprint/mc-blueprint-color-stats",
+    "commit": "99ee64865bb0cabbd6d11389d7d9d1a3fafb7d65",
+    "packVersion": "1.0.0",
+    "taxonomyVersion": "0.1.0",
+    "vocabularyVersion": "1.0.0",
+    "sha256": {
+      "pack": "0da3e4e10397e9a455a4d2e8ddd09f040784daced57eb7dd1e5440880d7dedbf",
+      "license": "245e0dd32bd6c60bd7abdb962c6613d6fd215b89322223033f5538b1fa1e5ea6",
+      "vocabulary": "a0f8fd72bf4403e4e2d59b1e4e8ff52a4e606d6aacb68d0736325671c079a3e5"
+    }
+  }
+}

@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/rs0325/MCBlueprint/schema/blueprint.schema.json",
-  "title": "MCBlueprint Blueprint",
+  "$id": "https://github.com/mc-blueprint/mc-blueprint/schema/blueprint.schema.json",
+  "title": "mc-blueprint Blueprint",
   "description": "Declarative Minecraft structure description (formatVersion 1). See docs/FORMAT.md and docs/OPERATIONS.md.",
   "type": "object",
   "required": [
@@ -58,6 +58,174 @@
     },
     "operations": {
       "$ref": "#/$defs/operations"
+    },
+    "terrain": {
+      "type": "object",
+      "required": [
+        "source",
+        "region"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "source": {
+          "type": "string",
+          "minLength": 1
+        },
+        "region": {
+          "$ref": "#/$defs/terrainBox"
+        },
+        "protected": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/terrainBox"
+          }
+        }
+      }
+    },
+    "foundation": {
+      "type": "object",
+      "required": [
+        "from",
+        "to",
+        "scan",
+        "maxCut",
+        "maxFill",
+        "maxSupportDepth",
+        "ground",
+        "block"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "from": {
+          "$ref": "#/$defs/position"
+        },
+        "to": {
+          "$ref": "#/$defs/position"
+        },
+        "scan": {
+          "type": "object",
+          "required": [
+            "minY",
+            "maxY"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "minY": {
+              "type": "integer"
+            },
+            "maxY": {
+              "type": "integer"
+            }
+          }
+        },
+        "maxCut": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "maxFill": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "maxSupportDepth": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "ground": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$dynamicRef": "#block"
+          }
+        },
+        "block": {
+          "$dynamicRef": "#block"
+        }
+      }
+    },
+    "surfacePath": {
+      "type": "object",
+      "required": [
+        "points",
+        "entrance",
+        "width",
+        "block",
+        "stairs",
+        "clearance",
+        "scan",
+        "ground",
+        "maxCut",
+        "maxFill",
+        "maxSupportDepth"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "points": {
+          "type": "array",
+          "minItems": 2,
+          "items": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 2,
+            "items": {
+              "type": "integer"
+            }
+          }
+        },
+        "entrance": {
+          "$ref": "#/$defs/position"
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "block": {
+          "$dynamicRef": "#block"
+        },
+        "stairs": {
+          "$dynamicRef": "#block"
+        },
+        "clearance": {
+          "type": "integer",
+          "minimum": 2
+        },
+        "scan": {
+          "type": "object",
+          "required": [
+            "minY",
+            "maxY"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "minY": {
+              "type": "integer"
+            },
+            "maxY": {
+              "type": "integer"
+            }
+          }
+        },
+        "ground": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$dynamicRef": "#block"
+          }
+        },
+        "maxCut": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "maxFill": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "maxSupportDepth": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
     }
   },
   "$defs": {
@@ -71,7 +239,8 @@
     },
     "block": {
       "type": "string",
-      "pattern": "^(?:[a-z0-9_.-]+:)?[a-z0-9_./-]+(?:\\[[a-z_]+=[a-z0-9_]+(?:,[a-z_]+=[a-z0-9_]+)*\\])?$"
+      "pattern": "^(?:[a-z0-9_.-]+:)?[a-z0-9_./-]+(?:\\[[a-z_]+=[a-z0-9_]+(?:,[a-z_]+=[a-z0-9_]+)*\\])?$",
+      "$dynamicAnchor": "block"
     },
     "paletteName": {
       "type": "string",
@@ -88,7 +257,7 @@
         "additionalProperties": false,
         "properties": {
           "block": {
-            "$ref": "#/$defs/block"
+            "$dynamicRef": "#block"
           },
           "weight": {
             "type": "number",
@@ -148,12 +317,17 @@
             "window",
             "arch",
             "room",
+            "building",
             "tower",
             "bridge",
             "gate",
             "garden",
             "path",
-            "component"
+            "landform",
+            "component",
+            "join_buildings",
+            "terrain_density",
+            "building_junction"
           ]
         }
       },
@@ -498,12 +672,72 @@
           "if": {
             "properties": {
               "type": {
+                "const": "landform"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/ops/landform"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
                 "const": "component"
               }
             }
           },
           "then": {
             "$ref": "#/$defs/ops/component"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "building"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/ops/building"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "join_buildings"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/ops/join_buildings"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "terrain_density"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/ops/terrain_density"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "building_junction"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/ops/building_junction"
           }
         }
       ]
@@ -524,13 +758,37 @@
             "$ref": "#/$defs/position"
           },
           "block": {
-            "$ref": "#/$defs/block"
+            "$dynamicRef": "#block"
           },
           "palette": {
             "$ref": "#/$defs/paletteName"
           },
           "comment": {
             "type": "string"
+          },
+          "id": {
+            "$ref": "#/$defs/cellAttributes/properties/id"
+          },
+          "role": {
+            "$ref": "#/$defs/cellAttributes/properties/role"
+          },
+          "element": {
+            "$ref": "#/$defs/cellAttributes/properties/element"
+          },
+          "owner": {
+            "$ref": "#/$defs/cellAttributes/properties/owner"
+          },
+          "source": {
+            "$ref": "#/$defs/cellAttributes/properties/source"
+          },
+          "face": {
+            "$ref": "#/$defs/cellAttributes/properties/face"
+          },
+          "reserved": {
+            "$ref": "#/$defs/cellAttributes/properties/reserved"
+          },
+          "onConflict": {
+            "$ref": "#/$defs/cellAttributes/properties/onConflict"
           }
         }
       },
@@ -553,13 +811,37 @@
             "$ref": "#/$defs/position"
           },
           "block": {
-            "$ref": "#/$defs/block"
+            "$dynamicRef": "#block"
           },
           "palette": {
             "$ref": "#/$defs/paletteName"
           },
           "comment": {
             "type": "string"
+          },
+          "id": {
+            "$ref": "#/$defs/cellAttributes/properties/id"
+          },
+          "role": {
+            "$ref": "#/$defs/cellAttributes/properties/role"
+          },
+          "element": {
+            "$ref": "#/$defs/cellAttributes/properties/element"
+          },
+          "owner": {
+            "$ref": "#/$defs/cellAttributes/properties/owner"
+          },
+          "source": {
+            "$ref": "#/$defs/cellAttributes/properties/source"
+          },
+          "face": {
+            "$ref": "#/$defs/cellAttributes/properties/face"
+          },
+          "reserved": {
+            "$ref": "#/$defs/cellAttributes/properties/reserved"
+          },
+          "onConflict": {
+            "$ref": "#/$defs/cellAttributes/properties/onConflict"
           }
         }
       },
@@ -585,13 +867,37 @@
             "$ref": "#/$defs/mode"
           },
           "block": {
-            "$ref": "#/$defs/block"
+            "$dynamicRef": "#block"
           },
           "palette": {
             "$ref": "#/$defs/paletteName"
           },
           "comment": {
             "type": "string"
+          },
+          "id": {
+            "$ref": "#/$defs/cellAttributes/properties/id"
+          },
+          "role": {
+            "$ref": "#/$defs/cellAttributes/properties/role"
+          },
+          "element": {
+            "$ref": "#/$defs/cellAttributes/properties/element"
+          },
+          "owner": {
+            "$ref": "#/$defs/cellAttributes/properties/owner"
+          },
+          "source": {
+            "$ref": "#/$defs/cellAttributes/properties/source"
+          },
+          "face": {
+            "$ref": "#/$defs/cellAttributes/properties/face"
+          },
+          "reserved": {
+            "$ref": "#/$defs/cellAttributes/properties/reserved"
+          },
+          "onConflict": {
+            "$ref": "#/$defs/cellAttributes/properties/onConflict"
           }
         }
       },
@@ -623,13 +929,37 @@
             "minimum": 1
           },
           "block": {
-            "$ref": "#/$defs/block"
+            "$dynamicRef": "#block"
           },
           "palette": {
             "$ref": "#/$defs/paletteName"
           },
           "comment": {
             "type": "string"
+          },
+          "id": {
+            "$ref": "#/$defs/cellAttributes/properties/id"
+          },
+          "role": {
+            "$ref": "#/$defs/cellAttributes/properties/role"
+          },
+          "element": {
+            "$ref": "#/$defs/cellAttributes/properties/element"
+          },
+          "owner": {
+            "$ref": "#/$defs/cellAttributes/properties/owner"
+          },
+          "source": {
+            "$ref": "#/$defs/cellAttributes/properties/source"
+          },
+          "face": {
+            "$ref": "#/$defs/cellAttributes/properties/face"
+          },
+          "reserved": {
+            "$ref": "#/$defs/cellAttributes/properties/reserved"
+          },
+          "onConflict": {
+            "$ref": "#/$defs/cellAttributes/properties/onConflict"
           }
         }
       },
@@ -652,13 +982,37 @@
             "$ref": "#/$defs/position"
           },
           "block": {
-            "$ref": "#/$defs/block"
+            "$dynamicRef": "#block"
           },
           "palette": {
             "$ref": "#/$defs/paletteName"
           },
           "comment": {
             "type": "string"
+          },
+          "id": {
+            "$ref": "#/$defs/cellAttributes/properties/id"
+          },
+          "role": {
+            "$ref": "#/$defs/cellAttributes/properties/role"
+          },
+          "element": {
+            "$ref": "#/$defs/cellAttributes/properties/element"
+          },
+          "owner": {
+            "$ref": "#/$defs/cellAttributes/properties/owner"
+          },
+          "source": {
+            "$ref": "#/$defs/cellAttributes/properties/source"
+          },
+          "face": {
+            "$ref": "#/$defs/cellAttributes/properties/face"
+          },
+          "reserved": {
+            "$ref": "#/$defs/cellAttributes/properties/reserved"
+          },
+          "onConflict": {
+            "$ref": "#/$defs/cellAttributes/properties/onConflict"
           }
         }
       },
@@ -681,13 +1035,37 @@
             "$ref": "#/$defs/position"
           },
           "block": {
-            "$ref": "#/$defs/block"
+            "$dynamicRef": "#block"
           },
           "palette": {
             "$ref": "#/$defs/paletteName"
           },
           "comment": {
             "type": "string"
+          },
+          "id": {
+            "$ref": "#/$defs/cellAttributes/properties/id"
+          },
+          "role": {
+            "$ref": "#/$defs/cellAttributes/properties/role"
+          },
+          "element": {
+            "$ref": "#/$defs/cellAttributes/properties/element"
+          },
+          "owner": {
+            "$ref": "#/$defs/cellAttributes/properties/owner"
+          },
+          "source": {
+            "$ref": "#/$defs/cellAttributes/properties/source"
+          },
+          "face": {
+            "$ref": "#/$defs/cellAttributes/properties/face"
+          },
+          "reserved": {
+            "$ref": "#/$defs/cellAttributes/properties/reserved"
+          },
+          "onConflict": {
+            "$ref": "#/$defs/cellAttributes/properties/onConflict"
           }
         }
       },
@@ -717,13 +1095,37 @@
             "$ref": "#/$defs/mode"
           },
           "block": {
-            "$ref": "#/$defs/block"
+            "$dynamicRef": "#block"
           },
           "palette": {
             "$ref": "#/$defs/paletteName"
           },
           "comment": {
             "type": "string"
+          },
+          "id": {
+            "$ref": "#/$defs/cellAttributes/properties/id"
+          },
+          "role": {
+            "$ref": "#/$defs/cellAttributes/properties/role"
+          },
+          "element": {
+            "$ref": "#/$defs/cellAttributes/properties/element"
+          },
+          "owner": {
+            "$ref": "#/$defs/cellAttributes/properties/owner"
+          },
+          "source": {
+            "$ref": "#/$defs/cellAttributes/properties/source"
+          },
+          "face": {
+            "$ref": "#/$defs/cellAttributes/properties/face"
+          },
+          "reserved": {
+            "$ref": "#/$defs/cellAttributes/properties/reserved"
+          },
+          "onConflict": {
+            "$ref": "#/$defs/cellAttributes/properties/onConflict"
           }
         }
       },
@@ -758,13 +1160,37 @@
             "$ref": "#/$defs/mode"
           },
           "block": {
-            "$ref": "#/$defs/block"
+            "$dynamicRef": "#block"
           },
           "palette": {
             "$ref": "#/$defs/paletteName"
           },
           "comment": {
             "type": "string"
+          },
+          "id": {
+            "$ref": "#/$defs/cellAttributes/properties/id"
+          },
+          "role": {
+            "$ref": "#/$defs/cellAttributes/properties/role"
+          },
+          "element": {
+            "$ref": "#/$defs/cellAttributes/properties/element"
+          },
+          "owner": {
+            "$ref": "#/$defs/cellAttributes/properties/owner"
+          },
+          "source": {
+            "$ref": "#/$defs/cellAttributes/properties/source"
+          },
+          "face": {
+            "$ref": "#/$defs/cellAttributes/properties/face"
+          },
+          "reserved": {
+            "$ref": "#/$defs/cellAttributes/properties/reserved"
+          },
+          "onConflict": {
+            "$ref": "#/$defs/cellAttributes/properties/onConflict"
           }
         }
       },
@@ -791,13 +1217,37 @@
             "$ref": "#/$defs/mode"
           },
           "block": {
-            "$ref": "#/$defs/block"
+            "$dynamicRef": "#block"
           },
           "palette": {
             "$ref": "#/$defs/paletteName"
           },
           "comment": {
             "type": "string"
+          },
+          "id": {
+            "$ref": "#/$defs/cellAttributes/properties/id"
+          },
+          "role": {
+            "$ref": "#/$defs/cellAttributes/properties/role"
+          },
+          "element": {
+            "$ref": "#/$defs/cellAttributes/properties/element"
+          },
+          "owner": {
+            "$ref": "#/$defs/cellAttributes/properties/owner"
+          },
+          "source": {
+            "$ref": "#/$defs/cellAttributes/properties/source"
+          },
+          "face": {
+            "$ref": "#/$defs/cellAttributes/properties/face"
+          },
+          "reserved": {
+            "$ref": "#/$defs/cellAttributes/properties/reserved"
+          },
+          "onConflict": {
+            "$ref": "#/$defs/cellAttributes/properties/onConflict"
           }
         }
       },
@@ -829,6 +1279,30 @@
           },
           "comment": {
             "type": "string"
+          },
+          "id": {
+            "$ref": "#/$defs/cellAttributes/properties/id"
+          },
+          "role": {
+            "$ref": "#/$defs/cellAttributes/properties/role"
+          },
+          "element": {
+            "$ref": "#/$defs/cellAttributes/properties/element"
+          },
+          "owner": {
+            "$ref": "#/$defs/cellAttributes/properties/owner"
+          },
+          "source": {
+            "$ref": "#/$defs/cellAttributes/properties/source"
+          },
+          "face": {
+            "$ref": "#/$defs/cellAttributes/properties/face"
+          },
+          "reserved": {
+            "$ref": "#/$defs/cellAttributes/properties/reserved"
+          },
+          "onConflict": {
+            "$ref": "#/$defs/cellAttributes/properties/onConflict"
           }
         }
       },
@@ -858,6 +1332,30 @@
           },
           "comment": {
             "type": "string"
+          },
+          "id": {
+            "$ref": "#/$defs/cellAttributes/properties/id"
+          },
+          "role": {
+            "$ref": "#/$defs/cellAttributes/properties/role"
+          },
+          "element": {
+            "$ref": "#/$defs/cellAttributes/properties/element"
+          },
+          "owner": {
+            "$ref": "#/$defs/cellAttributes/properties/owner"
+          },
+          "source": {
+            "$ref": "#/$defs/cellAttributes/properties/source"
+          },
+          "face": {
+            "$ref": "#/$defs/cellAttributes/properties/face"
+          },
+          "reserved": {
+            "$ref": "#/$defs/cellAttributes/properties/reserved"
+          },
+          "onConflict": {
+            "$ref": "#/$defs/cellAttributes/properties/onConflict"
           }
         }
       },
@@ -883,25 +1381,49 @@
           "match": {
             "oneOf": [
               {
-                "$ref": "#/$defs/block"
+                "$dynamicRef": "#block"
               },
               {
                 "type": "array",
                 "minItems": 1,
                 "items": {
-                  "$ref": "#/$defs/block"
+                  "$dynamicRef": "#block"
                 }
               }
             ]
           },
           "block": {
-            "$ref": "#/$defs/block"
+            "$dynamicRef": "#block"
           },
           "palette": {
             "$ref": "#/$defs/paletteName"
           },
           "comment": {
             "type": "string"
+          },
+          "id": {
+            "$ref": "#/$defs/cellAttributes/properties/id"
+          },
+          "role": {
+            "$ref": "#/$defs/cellAttributes/properties/role"
+          },
+          "element": {
+            "$ref": "#/$defs/cellAttributes/properties/element"
+          },
+          "owner": {
+            "$ref": "#/$defs/cellAttributes/properties/owner"
+          },
+          "source": {
+            "$ref": "#/$defs/cellAttributes/properties/source"
+          },
+          "face": {
+            "$ref": "#/$defs/cellAttributes/properties/face"
+          },
+          "reserved": {
+            "$ref": "#/$defs/cellAttributes/properties/reserved"
+          },
+          "onConflict": {
+            "$ref": "#/$defs/cellAttributes/properties/onConflict"
           }
         }
       },
@@ -920,11 +1442,43 @@
           "offset": {
             "$ref": "#/$defs/position"
           },
+          "rotation": {
+            "enum": [
+              0,
+              90,
+              180,
+              270
+            ]
+          },
           "operations": {
             "$ref": "#/$defs/operations"
           },
           "comment": {
             "type": "string"
+          },
+          "id": {
+            "$ref": "#/$defs/cellAttributes/properties/id"
+          },
+          "role": {
+            "$ref": "#/$defs/cellAttributes/properties/role"
+          },
+          "element": {
+            "$ref": "#/$defs/cellAttributes/properties/element"
+          },
+          "owner": {
+            "$ref": "#/$defs/cellAttributes/properties/owner"
+          },
+          "source": {
+            "$ref": "#/$defs/cellAttributes/properties/source"
+          },
+          "face": {
+            "$ref": "#/$defs/cellAttributes/properties/face"
+          },
+          "reserved": {
+            "$ref": "#/$defs/cellAttributes/properties/reserved"
+          },
+          "onConflict": {
+            "$ref": "#/$defs/cellAttributes/properties/onConflict"
           }
         }
       },
@@ -952,6 +1506,30 @@
           },
           "comment": {
             "type": "string"
+          },
+          "id": {
+            "$ref": "#/$defs/cellAttributes/properties/id"
+          },
+          "role": {
+            "$ref": "#/$defs/cellAttributes/properties/role"
+          },
+          "element": {
+            "$ref": "#/$defs/cellAttributes/properties/element"
+          },
+          "owner": {
+            "$ref": "#/$defs/cellAttributes/properties/owner"
+          },
+          "source": {
+            "$ref": "#/$defs/cellAttributes/properties/source"
+          },
+          "face": {
+            "$ref": "#/$defs/cellAttributes/properties/face"
+          },
+          "reserved": {
+            "$ref": "#/$defs/cellAttributes/properties/reserved"
+          },
+          "onConflict": {
+            "$ref": "#/$defs/cellAttributes/properties/onConflict"
           }
         }
       },
@@ -983,6 +1561,30 @@
           },
           "comment": {
             "type": "string"
+          },
+          "id": {
+            "$ref": "#/$defs/cellAttributes/properties/id"
+          },
+          "role": {
+            "$ref": "#/$defs/cellAttributes/properties/role"
+          },
+          "element": {
+            "$ref": "#/$defs/cellAttributes/properties/element"
+          },
+          "owner": {
+            "$ref": "#/$defs/cellAttributes/properties/owner"
+          },
+          "source": {
+            "$ref": "#/$defs/cellAttributes/properties/source"
+          },
+          "face": {
+            "$ref": "#/$defs/cellAttributes/properties/face"
+          },
+          "reserved": {
+            "$ref": "#/$defs/cellAttributes/properties/reserved"
+          },
+          "onConflict": {
+            "$ref": "#/$defs/cellAttributes/properties/onConflict"
           }
         }
       },
@@ -1018,16 +1620,40 @@
             "minimum": 2
           },
           "base": {
-            "$ref": "#/$defs/block"
+            "$dynamicRef": "#block"
           },
           "block": {
-            "$ref": "#/$defs/block"
+            "$dynamicRef": "#block"
           },
           "palette": {
             "$ref": "#/$defs/paletteName"
           },
           "comment": {
             "type": "string"
+          },
+          "id": {
+            "$ref": "#/$defs/cellAttributes/properties/id"
+          },
+          "role": {
+            "$ref": "#/$defs/cellAttributes/properties/role"
+          },
+          "element": {
+            "$ref": "#/$defs/cellAttributes/properties/element"
+          },
+          "owner": {
+            "$ref": "#/$defs/cellAttributes/properties/owner"
+          },
+          "source": {
+            "$ref": "#/$defs/cellAttributes/properties/source"
+          },
+          "face": {
+            "$ref": "#/$defs/cellAttributes/properties/face"
+          },
+          "reserved": {
+            "$ref": "#/$defs/cellAttributes/properties/reserved"
+          },
+          "onConflict": {
+            "$ref": "#/$defs/cellAttributes/properties/onConflict"
           }
         }
       },
@@ -1067,16 +1693,40 @@
             "minimum": 2
           },
           "column": {
-            "$ref": "#/$defs/block"
+            "$dynamicRef": "#block"
           },
           "block": {
-            "$ref": "#/$defs/block"
+            "$dynamicRef": "#block"
           },
           "palette": {
             "$ref": "#/$defs/paletteName"
           },
           "comment": {
             "type": "string"
+          },
+          "id": {
+            "$ref": "#/$defs/cellAttributes/properties/id"
+          },
+          "role": {
+            "$ref": "#/$defs/cellAttributes/properties/role"
+          },
+          "element": {
+            "$ref": "#/$defs/cellAttributes/properties/element"
+          },
+          "owner": {
+            "$ref": "#/$defs/cellAttributes/properties/owner"
+          },
+          "source": {
+            "$ref": "#/$defs/cellAttributes/properties/source"
+          },
+          "face": {
+            "$ref": "#/$defs/cellAttributes/properties/face"
+          },
+          "reserved": {
+            "$ref": "#/$defs/cellAttributes/properties/reserved"
+          },
+          "onConflict": {
+            "$ref": "#/$defs/cellAttributes/properties/onConflict"
           }
         }
       },
@@ -1115,19 +1765,43 @@
             "minimum": 0
           },
           "gable": {
-            "$ref": "#/$defs/block"
+            "$dynamicRef": "#block"
           },
           "ridgeBlock": {
-            "$ref": "#/$defs/block"
+            "$dynamicRef": "#block"
           },
           "block": {
-            "$ref": "#/$defs/block"
+            "$dynamicRef": "#block"
           },
           "palette": {
             "$ref": "#/$defs/paletteName"
           },
           "comment": {
             "type": "string"
+          },
+          "id": {
+            "$ref": "#/$defs/cellAttributes/properties/id"
+          },
+          "role": {
+            "$ref": "#/$defs/cellAttributes/properties/role"
+          },
+          "element": {
+            "$ref": "#/$defs/cellAttributes/properties/element"
+          },
+          "owner": {
+            "$ref": "#/$defs/cellAttributes/properties/owner"
+          },
+          "source": {
+            "$ref": "#/$defs/cellAttributes/properties/source"
+          },
+          "face": {
+            "$ref": "#/$defs/cellAttributes/properties/face"
+          },
+          "reserved": {
+            "$ref": "#/$defs/cellAttributes/properties/reserved"
+          },
+          "onConflict": {
+            "$ref": "#/$defs/cellAttributes/properties/onConflict"
           }
         }
       },
@@ -1151,19 +1825,43 @@
             "minimum": 1
           },
           "base": {
-            "$ref": "#/$defs/block"
+            "$dynamicRef": "#block"
           },
           "cap": {
-            "$ref": "#/$defs/block"
+            "$dynamicRef": "#block"
           },
           "block": {
-            "$ref": "#/$defs/block"
+            "$dynamicRef": "#block"
           },
           "palette": {
             "$ref": "#/$defs/paletteName"
           },
           "comment": {
             "type": "string"
+          },
+          "id": {
+            "$ref": "#/$defs/cellAttributes/properties/id"
+          },
+          "role": {
+            "$ref": "#/$defs/cellAttributes/properties/role"
+          },
+          "element": {
+            "$ref": "#/$defs/cellAttributes/properties/element"
+          },
+          "owner": {
+            "$ref": "#/$defs/cellAttributes/properties/owner"
+          },
+          "source": {
+            "$ref": "#/$defs/cellAttributes/properties/source"
+          },
+          "face": {
+            "$ref": "#/$defs/cellAttributes/properties/face"
+          },
+          "reserved": {
+            "$ref": "#/$defs/cellAttributes/properties/reserved"
+          },
+          "onConflict": {
+            "$ref": "#/$defs/cellAttributes/properties/onConflict"
           }
         }
       },
@@ -1194,7 +1892,7 @@
             "minimum": 2
           },
           "door": {
-            "$ref": "#/$defs/block"
+            "$dynamicRef": "#block"
           },
           "arch": {
             "$ref": "#/$defs/archSpec"
@@ -1205,6 +1903,30 @@
           },
           "comment": {
             "type": "string"
+          },
+          "id": {
+            "$ref": "#/$defs/cellAttributes/properties/id"
+          },
+          "role": {
+            "$ref": "#/$defs/cellAttributes/properties/role"
+          },
+          "element": {
+            "$ref": "#/$defs/cellAttributes/properties/element"
+          },
+          "owner": {
+            "$ref": "#/$defs/cellAttributes/properties/owner"
+          },
+          "source": {
+            "$ref": "#/$defs/cellAttributes/properties/source"
+          },
+          "face": {
+            "$ref": "#/$defs/cellAttributes/properties/face"
+          },
+          "reserved": {
+            "$ref": "#/$defs/cellAttributes/properties/reserved"
+          },
+          "onConflict": {
+            "$ref": "#/$defs/cellAttributes/properties/onConflict"
           }
         }
       },
@@ -1238,7 +1960,7 @@
             "minimum": 1
           },
           "block": {
-            "$ref": "#/$defs/block"
+            "$dynamicRef": "#block"
           },
           "arch": {
             "$ref": "#/$defs/archSpec"
@@ -1249,6 +1971,30 @@
           },
           "comment": {
             "type": "string"
+          },
+          "id": {
+            "$ref": "#/$defs/cellAttributes/properties/id"
+          },
+          "role": {
+            "$ref": "#/$defs/cellAttributes/properties/role"
+          },
+          "element": {
+            "$ref": "#/$defs/cellAttributes/properties/element"
+          },
+          "owner": {
+            "$ref": "#/$defs/cellAttributes/properties/owner"
+          },
+          "source": {
+            "$ref": "#/$defs/cellAttributes/properties/source"
+          },
+          "face": {
+            "$ref": "#/$defs/cellAttributes/properties/face"
+          },
+          "reserved": {
+            "$ref": "#/$defs/cellAttributes/properties/reserved"
+          },
+          "onConflict": {
+            "$ref": "#/$defs/cellAttributes/properties/onConflict"
           }
         }
       },
@@ -1294,22 +2040,46 @@
             "minimum": 1
           },
           "trim": {
-            "$ref": "#/$defs/block"
+            "$dynamicRef": "#block"
           },
           "fill": {
-            "$ref": "#/$defs/block"
+            "$dynamicRef": "#block"
           },
           "hollow": {
             "type": "boolean"
           },
           "block": {
-            "$ref": "#/$defs/block"
+            "$dynamicRef": "#block"
           },
           "palette": {
             "$ref": "#/$defs/paletteName"
           },
           "comment": {
             "type": "string"
+          },
+          "id": {
+            "$ref": "#/$defs/cellAttributes/properties/id"
+          },
+          "role": {
+            "$ref": "#/$defs/cellAttributes/properties/role"
+          },
+          "element": {
+            "$ref": "#/$defs/cellAttributes/properties/element"
+          },
+          "owner": {
+            "$ref": "#/$defs/cellAttributes/properties/owner"
+          },
+          "source": {
+            "$ref": "#/$defs/cellAttributes/properties/source"
+          },
+          "face": {
+            "$ref": "#/$defs/cellAttributes/properties/face"
+          },
+          "reserved": {
+            "$ref": "#/$defs/cellAttributes/properties/reserved"
+          },
+          "onConflict": {
+            "$ref": "#/$defs/cellAttributes/properties/onConflict"
           }
         }
       },
@@ -1365,6 +2135,30 @@
           },
           "comment": {
             "type": "string"
+          },
+          "id": {
+            "$ref": "#/$defs/cellAttributes/properties/id"
+          },
+          "role": {
+            "$ref": "#/$defs/cellAttributes/properties/role"
+          },
+          "element": {
+            "$ref": "#/$defs/cellAttributes/properties/element"
+          },
+          "owner": {
+            "$ref": "#/$defs/cellAttributes/properties/owner"
+          },
+          "source": {
+            "$ref": "#/$defs/cellAttributes/properties/source"
+          },
+          "face": {
+            "$ref": "#/$defs/cellAttributes/properties/face"
+          },
+          "reserved": {
+            "$ref": "#/$defs/cellAttributes/properties/reserved"
+          },
+          "onConflict": {
+            "$ref": "#/$defs/cellAttributes/properties/onConflict"
           }
         }
       },
@@ -1435,7 +2229,7 @@
                     ]
                   },
                   "column": {
-                    "$ref": "#/$defs/block"
+                    "$dynamicRef": "#block"
                   }
                 }
               }
@@ -1484,7 +2278,7 @@
                 "minimum": 1
               },
               "block": {
-                "$ref": "#/$defs/block"
+                "$dynamicRef": "#block"
               },
               "arch": {
                 "$ref": "#/$defs/archSpec"
@@ -1507,7 +2301,7 @@
                 "minimum": 2
               },
               "block": {
-                "$ref": "#/$defs/block"
+                "$dynamicRef": "#block"
               },
               "arch": {
                 "$ref": "#/$defs/archSpec"
@@ -1516,6 +2310,30 @@
           },
           "comment": {
             "type": "string"
+          },
+          "id": {
+            "$ref": "#/$defs/cellAttributes/properties/id"
+          },
+          "role": {
+            "$ref": "#/$defs/cellAttributes/properties/role"
+          },
+          "element": {
+            "$ref": "#/$defs/cellAttributes/properties/element"
+          },
+          "owner": {
+            "$ref": "#/$defs/cellAttributes/properties/owner"
+          },
+          "source": {
+            "$ref": "#/$defs/cellAttributes/properties/source"
+          },
+          "face": {
+            "$ref": "#/$defs/cellAttributes/properties/face"
+          },
+          "reserved": {
+            "$ref": "#/$defs/cellAttributes/properties/reserved"
+          },
+          "onConflict": {
+            "$ref": "#/$defs/cellAttributes/properties/onConflict"
           }
         }
       },
@@ -1556,10 +2374,10 @@
             "minimum": 0
           },
           "stairs": {
-            "$ref": "#/$defs/block"
+            "$dynamicRef": "#block"
           },
           "railing": {
-            "$ref": "#/$defs/block"
+            "$dynamicRef": "#block"
           },
           "railingHeight": {
             "type": "integer",
@@ -1587,6 +2405,30 @@
           },
           "comment": {
             "type": "string"
+          },
+          "id": {
+            "$ref": "#/$defs/cellAttributes/properties/id"
+          },
+          "role": {
+            "$ref": "#/$defs/cellAttributes/properties/role"
+          },
+          "element": {
+            "$ref": "#/$defs/cellAttributes/properties/element"
+          },
+          "owner": {
+            "$ref": "#/$defs/cellAttributes/properties/owner"
+          },
+          "source": {
+            "$ref": "#/$defs/cellAttributes/properties/source"
+          },
+          "face": {
+            "$ref": "#/$defs/cellAttributes/properties/face"
+          },
+          "reserved": {
+            "$ref": "#/$defs/cellAttributes/properties/reserved"
+          },
+          "onConflict": {
+            "$ref": "#/$defs/cellAttributes/properties/onConflict"
           }
         }
       },
@@ -1640,13 +2482,13 @@
                 "$ref": "#/$defs/archStyle"
               },
               "block": {
-                "$ref": "#/$defs/block"
+                "$dynamicRef": "#block"
               },
               "palette": {
                 "$ref": "#/$defs/paletteName"
               },
               "trim": {
-                "$ref": "#/$defs/block"
+                "$dynamicRef": "#block"
               },
               "thickness": {
                 "type": "integer",
@@ -1679,7 +2521,7 @@
             "additionalProperties": false,
             "properties": {
               "block": {
-                "$ref": "#/$defs/block"
+                "$dynamicRef": "#block"
               },
               "height": {
                 "type": "integer",
@@ -1688,7 +2530,7 @@
             }
           },
           "door": {
-            "$ref": "#/$defs/block"
+            "$dynamicRef": "#block"
           },
           "towers": {
             "type": "object",
@@ -1735,7 +2577,7 @@
                         ]
                       },
                       "column": {
-                        "$ref": "#/$defs/block"
+                        "$dynamicRef": "#block"
                       }
                     }
                   }
@@ -1784,7 +2626,7 @@
                     "minimum": 1
                   },
                   "block": {
-                    "$ref": "#/$defs/block"
+                    "$dynamicRef": "#block"
                   },
                   "arch": {
                     "$ref": "#/$defs/archSpec"
@@ -1807,7 +2649,7 @@
                     "minimum": 2
                   },
                   "block": {
-                    "$ref": "#/$defs/block"
+                    "$dynamicRef": "#block"
                   },
                   "arch": {
                     "$ref": "#/$defs/archSpec"
@@ -1817,13 +2659,37 @@
             }
           },
           "block": {
-            "$ref": "#/$defs/block"
+            "$dynamicRef": "#block"
           },
           "palette": {
             "$ref": "#/$defs/paletteName"
           },
           "comment": {
             "type": "string"
+          },
+          "id": {
+            "$ref": "#/$defs/cellAttributes/properties/id"
+          },
+          "role": {
+            "$ref": "#/$defs/cellAttributes/properties/role"
+          },
+          "element": {
+            "$ref": "#/$defs/cellAttributes/properties/element"
+          },
+          "owner": {
+            "$ref": "#/$defs/cellAttributes/properties/owner"
+          },
+          "source": {
+            "$ref": "#/$defs/cellAttributes/properties/source"
+          },
+          "face": {
+            "$ref": "#/$defs/cellAttributes/properties/face"
+          },
+          "reserved": {
+            "$ref": "#/$defs/cellAttributes/properties/reserved"
+          },
+          "onConflict": {
+            "$ref": "#/$defs/cellAttributes/properties/onConflict"
           }
         }
       },
@@ -1852,7 +2718,7 @@
             ]
           },
           "crop": {
-            "$ref": "#/$defs/block"
+            "$dynamicRef": "#block"
           },
           "water": {
             "type": "integer",
@@ -1871,7 +2737,7 @@
             "$ref": "#/$defs/blockOrPalette"
           },
           "fence": {
-            "$ref": "#/$defs/block"
+            "$dynamicRef": "#block"
           },
           "gate": {
             "type": "object",
@@ -1885,7 +2751,7 @@
                 "minimum": 1
               },
               "block": {
-                "$ref": "#/$defs/block"
+                "$dynamicRef": "#block"
               }
             }
           },
@@ -1898,12 +2764,36 @@
                 "minimum": 1
               },
               "block": {
-                "$ref": "#/$defs/block"
+                "$dynamicRef": "#block"
               }
             }
           },
           "comment": {
             "type": "string"
+          },
+          "id": {
+            "$ref": "#/$defs/cellAttributes/properties/id"
+          },
+          "role": {
+            "$ref": "#/$defs/cellAttributes/properties/role"
+          },
+          "element": {
+            "$ref": "#/$defs/cellAttributes/properties/element"
+          },
+          "owner": {
+            "$ref": "#/$defs/cellAttributes/properties/owner"
+          },
+          "source": {
+            "$ref": "#/$defs/cellAttributes/properties/source"
+          },
+          "face": {
+            "$ref": "#/$defs/cellAttributes/properties/face"
+          },
+          "reserved": {
+            "$ref": "#/$defs/cellAttributes/properties/reserved"
+          },
+          "onConflict": {
+            "$ref": "#/$defs/cellAttributes/properties/onConflict"
           }
         }
       },
@@ -1930,10 +2820,10 @@
             "minimum": 1
           },
           "edge": {
-            "$ref": "#/$defs/block"
+            "$dynamicRef": "#block"
           },
           "stairs": {
-            "$ref": "#/$defs/block"
+            "$dynamicRef": "#block"
           },
           "clearance": {
             "type": "integer",
@@ -1952,21 +2842,45 @@
               },
               "component": {
                 "type": "string",
-                "pattern": "^[a-z0-9_]+$"
+                "pattern": "^(?:[a-z0-9_]+|[a-z0-9_]+\\.[a-z0-9_]+)$"
               },
               "block": {
-                "$ref": "#/$defs/block"
+                "$dynamicRef": "#block"
               }
             }
           },
           "block": {
-            "$ref": "#/$defs/block"
+            "$dynamicRef": "#block"
           },
           "palette": {
             "$ref": "#/$defs/paletteName"
           },
           "comment": {
             "type": "string"
+          },
+          "id": {
+            "$ref": "#/$defs/cellAttributes/properties/id"
+          },
+          "role": {
+            "$ref": "#/$defs/cellAttributes/properties/role"
+          },
+          "element": {
+            "$ref": "#/$defs/cellAttributes/properties/element"
+          },
+          "owner": {
+            "$ref": "#/$defs/cellAttributes/properties/owner"
+          },
+          "source": {
+            "$ref": "#/$defs/cellAttributes/properties/source"
+          },
+          "face": {
+            "$ref": "#/$defs/cellAttributes/properties/face"
+          },
+          "reserved": {
+            "$ref": "#/$defs/cellAttributes/properties/reserved"
+          },
+          "onConflict": {
+            "$ref": "#/$defs/cellAttributes/properties/onConflict"
           }
         }
       },
@@ -1984,7 +2898,7 @@
           },
           "name": {
             "type": "string",
-            "pattern": "^[a-z0-9_]+$"
+            "pattern": "^(?:[a-z0-9_]+|[a-z0-9_]+\\.[a-z0-9_]+)$"
           },
           "position": {
             "$ref": "#/$defs/position"
@@ -1999,8 +2913,853 @@
           },
           "comment": {
             "type": "string"
+          },
+          "id": {
+            "$ref": "#/$defs/cellAttributes/properties/id"
+          },
+          "role": {
+            "$ref": "#/$defs/cellAttributes/properties/role"
+          },
+          "element": {
+            "$ref": "#/$defs/cellAttributes/properties/element"
+          },
+          "owner": {
+            "$ref": "#/$defs/cellAttributes/properties/owner"
+          },
+          "source": {
+            "$ref": "#/$defs/cellAttributes/properties/source"
+          },
+          "face": {
+            "$ref": "#/$defs/cellAttributes/properties/face"
+          },
+          "reserved": {
+            "$ref": "#/$defs/cellAttributes/properties/reserved"
+          },
+          "onConflict": {
+            "$ref": "#/$defs/cellAttributes/properties/onConflict"
           }
         }
+      },
+      "landform": {
+        "type": "object",
+        "required": [
+          "type",
+          "shape",
+          "from",
+          "to",
+          "height",
+          "surface",
+          "subsurface"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "landform"
+          },
+          "shape": {
+            "enum": [
+              "hill",
+              "plateau"
+            ]
+          },
+          "from": {
+            "$ref": "#/$defs/position"
+          },
+          "to": {
+            "$ref": "#/$defs/position"
+          },
+          "height": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "edgeWidth": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "surface": {
+            "$ref": "#/$defs/blockOrPalette"
+          },
+          "subsurface": {
+            "$ref": "#/$defs/blockOrPalette"
+          },
+          "comment": {
+            "type": "string"
+          },
+          "id": {
+            "$ref": "#/$defs/cellAttributes/properties/id"
+          },
+          "role": {
+            "$ref": "#/$defs/cellAttributes/properties/role"
+          },
+          "element": {
+            "$ref": "#/$defs/cellAttributes/properties/element"
+          },
+          "owner": {
+            "$ref": "#/$defs/cellAttributes/properties/owner"
+          },
+          "source": {
+            "$ref": "#/$defs/cellAttributes/properties/source"
+          },
+          "face": {
+            "$ref": "#/$defs/cellAttributes/properties/face"
+          },
+          "reserved": {
+            "$ref": "#/$defs/cellAttributes/properties/reserved"
+          },
+          "onConflict": {
+            "$ref": "#/$defs/cellAttributes/properties/onConflict"
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "shape": {
+                  "const": "hill"
+                }
+              },
+              "required": [
+                "shape"
+              ]
+            },
+            "then": {
+              "not": {
+                "required": [
+                  "edgeWidth"
+                ]
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "shape": {
+                  "const": "plateau"
+                }
+              },
+              "required": [
+                "shape"
+              ]
+            },
+            "then": {
+              "required": [
+                "edgeWidth"
+              ]
+            }
+          }
+        ]
+      },
+      "building": {
+        "type": "object",
+        "required": [
+          "type",
+          "position",
+          "width",
+          "depth",
+          "wall",
+          "floor",
+          "roof",
+          "window",
+          "door"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "building"
+          },
+          "position": {
+            "$ref": "#/$defs/position"
+          },
+          "width": {
+            "type": "integer",
+            "minimum": 5
+          },
+          "depth": {
+            "type": "integer",
+            "minimum": 5
+          },
+          "floors": {
+            "enum": [
+              1,
+              2
+            ]
+          },
+          "floorHeight": {
+            "type": "integer",
+            "minimum": 4
+          },
+          "angle": {
+            "enum": [
+              0,
+              90,
+              180,
+              270
+            ]
+          },
+          "wall": {
+            "$dynamicRef": "#block"
+          },
+          "floor": {
+            "$dynamicRef": "#block"
+          },
+          "roof": {
+            "$dynamicRef": "#block"
+          },
+          "stairs": {
+            "$dynamicRef": "#block"
+          },
+          "window": {
+            "$dynamicRef": "#block"
+          },
+          "door": {
+            "$dynamicRef": "#block"
+          },
+          "comment": {
+            "type": "string"
+          },
+          "id": {
+            "$ref": "#/$defs/cellAttributes/properties/id"
+          },
+          "role": {
+            "$ref": "#/$defs/cellAttributes/properties/role"
+          },
+          "element": {
+            "$ref": "#/$defs/cellAttributes/properties/element"
+          },
+          "owner": {
+            "$ref": "#/$defs/cellAttributes/properties/owner"
+          },
+          "source": {
+            "$ref": "#/$defs/cellAttributes/properties/source"
+          },
+          "face": {
+            "$ref": "#/$defs/cellAttributes/properties/face"
+          },
+          "reserved": {
+            "$ref": "#/$defs/cellAttributes/properties/reserved"
+          },
+          "onConflict": {
+            "$ref": "#/$defs/cellAttributes/properties/onConflict"
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "required": [
+                "floors"
+              ],
+              "properties": {
+                "floors": {
+                  "const": 2
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "stairs"
+              ]
+            }
+          }
+        ]
+      },
+      "join_buildings": {
+        "type": "object",
+        "required": [
+          "type",
+          "buildings",
+          "faces",
+          "wall",
+          "openings"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "join_buildings"
+          },
+          "buildings": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 2,
+            "items": {
+              "$ref": "#/$defs/ops/building"
+            }
+          },
+          "faces": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 2,
+            "items": {
+              "$ref": "#/$defs/direction"
+            }
+          },
+          "wall": {
+            "$dynamicRef": "#block"
+          },
+          "openings": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "required": [
+                "offset"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "floor": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 1
+                },
+                "offset": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "width": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "height": {
+                  "type": "integer",
+                  "minimum": 2
+                }
+              }
+            }
+          },
+          "comment": {
+            "type": "string"
+          },
+          "joinRoof": {
+            "type": "boolean",
+            "default": false
+          },
+          "id": {
+            "$ref": "#/$defs/cellAttributes/properties/id"
+          },
+          "role": {
+            "$ref": "#/$defs/cellAttributes/properties/role"
+          },
+          "element": {
+            "$ref": "#/$defs/cellAttributes/properties/element"
+          },
+          "owner": {
+            "$ref": "#/$defs/cellAttributes/properties/owner"
+          },
+          "source": {
+            "$ref": "#/$defs/cellAttributes/properties/source"
+          },
+          "face": {
+            "$ref": "#/$defs/cellAttributes/properties/face"
+          },
+          "reserved": {
+            "$ref": "#/$defs/cellAttributes/properties/reserved"
+          },
+          "onConflict": {
+            "$ref": "#/$defs/cellAttributes/properties/onConflict"
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "buildings": {
+                  "contains": {
+                    "required": [
+                      "floors"
+                    ],
+                    "properties": {
+                      "floors": {
+                        "const": 2
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "buildings": {
+                  "items": {
+                    "required": [
+                      "floors"
+                    ],
+                    "properties": {
+                      "floors": {
+                        "const": 2
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "terrain_density": {
+        "type": "object",
+        "required": [
+          "type",
+          "plan",
+          "minecraftVersion"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "terrain_density"
+          },
+          "comment": {
+            "type": "string"
+          },
+          "id": {
+            "$ref": "#/$defs/cellAttributes/properties/id"
+          },
+          "role": {
+            "$ref": "#/$defs/cellAttributes/properties/role"
+          },
+          "element": {
+            "$ref": "#/$defs/cellAttributes/properties/element"
+          },
+          "owner": {
+            "$ref": "#/$defs/cellAttributes/properties/owner"
+          },
+          "source": {
+            "$ref": "#/$defs/cellAttributes/properties/source"
+          },
+          "face": {
+            "$ref": "#/$defs/cellAttributes/properties/face"
+          },
+          "reserved": {
+            "$ref": "#/$defs/cellAttributes/properties/reserved"
+          },
+          "onConflict": {
+            "$ref": "#/$defs/cellAttributes/properties/onConflict"
+          },
+          "minecraftVersion": {
+            "type": "string",
+            "pattern": "^[0-9]+\\.[0-9]+(\\.[0-9]+)?$"
+          },
+          "plan": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "formatVersion",
+              "field",
+              "overhangs",
+              "arches",
+              "mainCave",
+              "entrances",
+              "caveGraph",
+              "arch",
+              "sha256",
+              "chambers"
+            ],
+            "properties": {
+              "formatVersion": {
+                "const": 2
+              },
+              "field": {
+                "type": "object"
+              },
+              "overhangs": {
+                "type": "boolean"
+              },
+              "arches": {
+                "type": "boolean"
+              },
+              "mainCave": {
+                "type": "boolean"
+              },
+              "entrances": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 4
+              },
+              "caveGraph": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "nodes",
+                  "edges"
+                ],
+                "properties": {
+                  "nodes": {
+                    "type": "array",
+                    "items": {
+                      "type": "object"
+                    }
+                  },
+                  "edges": {
+                    "type": "array",
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "minItems": 2,
+                      "maxItems": 2
+                    }
+                  }
+                }
+              },
+              "arch": {
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "sha256": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              "chambers": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "id",
+                    "center",
+                    "radius"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "center": {
+                      "type": "array",
+                      "items": {
+                        "type": "integer"
+                      },
+                      "minItems": 3,
+                      "maxItems": 3
+                    },
+                    "radius": {
+                      "type": "array",
+                      "items": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "minItems": 3,
+                      "maxItems": 3
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "building_junction": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "role": {
+            "type": "string",
+            "minLength": 1
+          },
+          "element": {
+            "type": "string",
+            "minLength": 1
+          },
+          "owner": {
+            "type": "string",
+            "minLength": 1
+          },
+          "source": {
+            "type": "string",
+            "minLength": 1
+          },
+          "face": {
+            "enum": [
+              "north",
+              "east",
+              "south",
+              "west",
+              "up",
+              "down"
+            ]
+          },
+          "reserved": {
+            "enum": [
+              "structure",
+              "circulation"
+            ]
+          },
+          "onConflict": {
+            "enum": [
+              "error",
+              "skip"
+            ]
+          },
+          "type": {
+            "const": "building_junction"
+          },
+          "comment": {
+            "type": "string"
+          },
+          "buildings": {
+            "type": "array",
+            "minItems": 2,
+            "items": {
+              "allOf": [
+                {
+                  "$ref": "#/$defs/operation"
+                },
+                {
+                  "required": [
+                    "element"
+                  ],
+                  "properties": {
+                    "type": {
+                      "enum": [
+                        "building",
+                        "tower",
+                        "translate"
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "parts": {
+            "type": "array",
+            "minItems": 2,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "element": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "shape": {
+                  "enum": [
+                    "rectangle",
+                    "round",
+                    "square"
+                  ]
+                }
+              },
+              "required": [
+                "element",
+                "shape"
+              ]
+            }
+          },
+          "contacts": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "first": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "second": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "from": {
+                  "$ref": "#/$defs/position"
+                },
+                "to": {
+                  "$ref": "#/$defs/position"
+                }
+              },
+              "required": [
+                "first",
+                "second",
+                "from",
+                "to"
+              ]
+            }
+          },
+          "passages": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "from": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "to": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "from",
+                "to"
+              ]
+            }
+          },
+          "nodes": {
+            "type": "array",
+            "minItems": 2,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "element": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "position": {
+                  "$ref": "#/$defs/position"
+                }
+              },
+              "required": [
+                "id",
+                "element",
+                "position"
+              ]
+            }
+          },
+          "roofPolicy": {
+            "enum": [
+              "join",
+              "envelope"
+            ]
+          },
+          "profiles": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "element": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "params": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "floors",
+                    "floor_height"
+                  ],
+                  "properties": {
+                    "width": {
+                      "type": "integer",
+                      "minimum": 5
+                    },
+                    "depth": {
+                      "type": "integer",
+                      "minimum": 5
+                    },
+                    "floors": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "floor_height": {
+                      "type": "integer",
+                      "minimum": 4
+                    },
+                    "radius": {
+                      "type": "integer",
+                      "minimum": 2
+                    },
+                    "height": {
+                      "type": "integer",
+                      "minimum": 3
+                    },
+                    "angle": {
+                      "enum": [
+                        0,
+                        90,
+                        180,
+                        270
+                      ]
+                    },
+                    "shape": {
+                      "enum": [
+                        "round",
+                        "square"
+                      ]
+                    },
+                    "roof": {
+                      "enum": [
+                        "gable",
+                        "hip",
+                        "flat"
+                      ]
+                    },
+                    "battlement": {
+                      "type": "boolean"
+                    }
+                  },
+                  "oneOf": [
+                    {
+                      "required": [
+                        "width",
+                        "depth"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "radius",
+                        "shape"
+                      ]
+                    }
+                  ]
+                },
+                "offset": {
+                  "$ref": "#/$defs/position"
+                }
+              },
+              "required": [
+                "element",
+                "params",
+                "offset"
+              ]
+            }
+          },
+          "wall": {
+            "$dynamicRef": "#block"
+          },
+          "frame": {
+            "$dynamicRef": "#block"
+          },
+          "floor": {
+            "$dynamicRef": "#block"
+          },
+          "stairs": {
+            "$dynamicRef": "#block"
+          },
+          "roof": {
+            "$dynamicRef": "#block"
+          }
+        },
+        "required": [
+          "type",
+          "element",
+          "owner",
+          "buildings",
+          "parts",
+          "contacts",
+          "passages",
+          "nodes",
+          "roofPolicy",
+          "wall",
+          "frame",
+          "floor",
+          "stairs"
+        ]
       }
     },
     "direction": {
@@ -2026,13 +3785,13 @@
           "$ref": "#/$defs/archStyle"
         },
         "block": {
-          "$ref": "#/$defs/block"
+          "$dynamicRef": "#block"
         },
         "palette": {
           "$ref": "#/$defs/paletteName"
         },
         "trim": {
-          "$ref": "#/$defs/block"
+          "$dynamicRef": "#block"
         },
         "thickness": {
           "type": "integer",
@@ -2055,14 +3814,14 @@
     "blockOrPalette": {
       "oneOf": [
         {
-          "$ref": "#/$defs/block"
+          "$dynamicRef": "#block"
         },
         {
           "type": "object",
           "additionalProperties": false,
           "properties": {
             "block": {
-              "$ref": "#/$defs/block"
+              "$dynamicRef": "#block"
             },
             "palette": {
               "$ref": "#/$defs/paletteName"
@@ -2106,7 +3865,7 @@
           "minimum": 2
         },
         "door": {
-          "$ref": "#/$defs/block"
+          "$dynamicRef": "#block"
         },
         "arch": {
           "$ref": "#/$defs/archSpec"
@@ -2151,7 +3910,7 @@
           "minimum": 0
         },
         "block": {
-          "$ref": "#/$defs/block"
+          "$dynamicRef": "#block"
         },
         "arch": {
           "$ref": "#/$defs/archSpec"
@@ -2160,6 +3919,77 @@
           "type": "string"
         }
       }
+    },
+    "terrainBox": {
+      "type": "object",
+      "required": [
+        "from",
+        "to"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "from": {
+          "$ref": "#/$defs/position"
+        },
+        "to": {
+          "$ref": "#/$defs/position"
+        }
+      }
+    },
+    "cellAttributes": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "role": {
+          "type": "string",
+          "minLength": 1
+        },
+        "element": {
+          "type": "string",
+          "minLength": 1
+        },
+        "owner": {
+          "type": "string",
+          "minLength": 1
+        },
+        "source": {
+          "type": "string",
+          "minLength": 1
+        },
+        "face": {
+          "enum": [
+            "north",
+            "east",
+            "south",
+            "west",
+            "up",
+            "down"
+          ]
+        },
+        "reserved": {
+          "enum": [
+            "structure",
+            "circulation"
+          ]
+        },
+        "onConflict": {
+          "enum": [
+            "error",
+            "skip"
+          ]
+        }
+      }
     }
+  },
+  "dependentRequired": {
+    "foundation": [
+      "terrain"
+    ],
+    "surfacePath": [
+      "terrain"
+    ]
   }
 }

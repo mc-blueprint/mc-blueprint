@@ -68,13 +68,17 @@ mcblueprint components
 
 `design <file.schem|.litematic|.json>` は既存の建築の様式（役割ごとの Palette、壁の厚さ、階高、屋根の形、窓の寸法と間隔、入口、照明）を推定してデザインプリセット `designs/local/<name>.md` を書く。`--part NAME=FILE` でパーツを部品に変換して md から参照し、`--reference` で建物全体を `components/<name>_reference.json` にする。窓や入口の周りに枠・窓台・アーチなどの装飾があれば `components/<name>_window.json` / `<name>_door.json`（2 種類目以降は `_window2` …）として切り出し、md から参照する（`--no-parts` で省略）。`--no-views` で参考図（平面図・立面図）を省く。書き出し後に `check` と同じ検証を行う。
 
-`check [PATH ...]` はデザインプリセット（`*.md` の ```json ブロック）と部品（`*.json`）を検証する。パスを省略するとカレントディレクトリの `designs/` と `components/`（`designs/local/` を含む）が対象。出力は `validate` と同じ `ERROR` / `WARNING` 形式で、終了コードは `0` / `1`（エラー、`--strict` なら警告も）/ `2`。既定では最も古い同梱バージョンのブロックデータで検証する（`--minecraft-version` で変更）。`components` は探索パス上の部品の名前・大きさ・説明を一覧する（`--json` 可）。
+`check [PATH ...]` はデザインプリセット（`*.md` の ```json ブロック）と部品（`*.json`）を検証する。`patterns/`（`styles/` を含むディレクトリ）を1つ指定した場合はパターン v1 の様式 YAML・モジュール JSON・`sources.yaml` をスキーマと相互参照で検証する。様式名とファイル名、モジュール名と配置の一致、参照先モジュールの存在を確認する。役割参照を含むモジュールは様式の既定材でMaterializeしてから意味検証・生成・支持検査を行う（詳細は [PATTERNS.md](PATTERNS.md)）。終了コードは成功 `0`、データ検証エラー `1`、引数・入出力エラー `2`。版を省略するとpatternsは全同梱版、その他は最も古い同梱版で検証する（`--minecraft-version` で変更）。`components` は探索パス上の部品の名前・大きさ・説明を一覧する（`--json` 可）。
 
-`preview` は既定で `preview/<名前>-top.png` / `-north.png` / `-east.png` / `-isometric.png` を出力する。`--views` で面を選び、`--layer 3`（複数可）や `--layers 1..5` / `--layers all` で高さごとの水平断面（`-y03.png` など。1 つ下の段を薄く重ねる）を出力する。断面だけ欲しいときは `--views` を省略する。`--grid 5` で 5 ブロックごとの罫線と座標ラベル、`origin` の赤い印を付ける。色が登録されていないブロックは灰色になり、ID を `WARNING` で表示する（`src/mcblueprint/data/colors.json` に追加する）。
+`preview` は既定で `preview/<名前>-top.png` / `-north.png` / `-east.png` / `-isometric.png` を出力する。`--views` で面を選び、`--layer 3`（複数可）や `--layers 1..5` / `--layers all` で高さごとの水平断面（`-y03.png` など。1 つ下の段を薄く重ねる）を出力する。断面だけ欲しいときは `--views` を省略する。`--grid 5` で 5 ブロックごとの罫線と座標ラベル、`origin` の赤い印を付ける。色は入力の Minecraft 版の blockdata の面色中央値を使い、草・葉・水は plains の着色（固定色の葉などは fixed）を適用する。面色欠損は別面、水の着色値、同版・同材質の中央値で補完する。全方面欠損の非空気IDは `WARNING` に表示する。色の解決規則と制限は [ARCHITECTURE.md §9.5](ARCHITECTURE.md#95-previewpreviewpy) を参照。
+
+局所確認は `mcblueprint preview blueprints/house.json --from 3 0 -1 --to 7 4 2 --views isometric,north --grid 1` のように指定する。`-region-` の画像と座標情報 JSON が全体画像と別に出る。生成処理は全体のままで、切口の扱いと API は [PREVIEW_REGIONS.md](PREVIEW_REGIONS.md) を参照する。
 
 `build` は `output/<入力ファイル名>.schem` に書き出す。`-o` で出力先ファイルまたはディレクトリ、`--seed` で Palette の seed、`--max-dimension` で最大寸法、`--minecraft-version` で対象バージョン（同梱データのあるもの。`versions` で一覧）を変更できる。終了コードは `0` 正常 / `1` 検証エラー / `2` 引数・入出力エラー。
 
 ## ディレクトリ構成
+
+ローカル3D表示と編集の適用は [VIEWER.md](VIEWER.md) を参照。
 
 ```text
 src/mcblueprint/   パッケージ本体（CLI, Loader, Validator, Generator, Exporter）
@@ -104,19 +108,17 @@ Blueprint JSON Schema の正本は `src/mcblueprint/schema/blueprint.schema.json
 
 Litematica を使う場合は `.schem` をそのまま読み込めるほか、`mcblueprint build examples/house.json --format litematic` で `.litematic` を生成し、ゲームディレクトリの `schematics/` に置いて Litematica の「Load Schematics」から読み込める。
 
-## ブロックデータの再生成
+## ブロックデータの更新
 
-ブロック ID・プロパティ・デフォルト状態の検証に使うデータは `src/mcblueprint/data/blocks/<version>.json`、DataVersion は `src/mcblueprint/data/versions.json` にあり、どちらもコミット済み（利用者に Java は不要）。同梱バージョンの一覧と差分は [VERSIONS.md](VERSIONS.md) にまとめる。
-新しい Minecraft バージョンを追加するときは Java を用意し、次を実行して生成物をコミットする。`1.21.x` のサーバーは Java 21、`26.x` のサーバーは Java 25 が必要で、`--java` で実行ファイルを指定できる（省略時は `PATH` の `java`）。
+ブロック ID・プロパティ・既定値・DataVersion は `src/mcblueprint/data/blockdata/blockdata-<版>.json` にあり、mc-blueprint-blockdata の Release を同梱する。利用者・mc-blueprint の開発者に Java は不要。同梱バージョンの一覧と差分は [VERSIONS.md](VERSIONS.md) にまとめる。
 
-```bash
-python scripts/generate_block_data.py --version 1.21.11 --download
-python scripts/generate_block_data.py --version 26.3 --download --java "C:/Program Files/Eclipse Adoptium/jdk-25.0.4.7-hotspot/bin/java.exe"
-```
+1. 提供元のリリースを確定し、`gh release download <tag> -R mc-blueprint/mc-blueprint-blockdata --dir <一時ディレクトリ>` で資産を取得する。
+2. `SHA256SUMS` で照合した `blockdata-<版>.json` だけをバイト列のまま `src/mcblueprint/data/blockdata/` に置く。差分ファイル・`generator.commit` は同梱しない。
+3. 同じcommitの `src/mcblockdata/blockdata.schema.json` を同梱先の `blockdata.schema.json` にコピーする。スキーマの正本は提供元に置き、ここでは編集しない。
+4. `src/mcblueprint/data/lock.json` の `blockdata` に提供元URL（`repository`）・リリース版（`version`）・`commit` と、各ファイル名からSHA-256への辞書（`sha256`）を記録する。既存の `patterns` 記録は保持する。
+5. `ruff check .`・`pytest`・`mcblueprint check --strict` を実行し、本書とバージョン表を必要に応じて更新する。新しい版ではブロック・状態・既定値の差も確認する。
 
-対応バージョンの一覧は `src/mcblueprint/data/versions.json` が正となり、`mcblueprint versions` で表示できる。Minecraft Java Edition は 2026 年から `26.3` のような年ベースの採番へ移行しているが、スクリプトは Mojang の公式マニフェストに載っているバージョン ID をそのまま受け付ける。追加後は `tests/test_blockdata.py`（`versions.json` と `blocks/` の対応、DataVersion の単調増加、旧バージョンのブロックが残っていること）と `tests/test_examples.py`（全バージョンで `examples/` が検証を通ること）が自動で検査する。
-
-`--download` は Mojang の公式マニフェストから `server.jar` を `generated/` に取得し SHA-1 を検証する。手元の `server.jar` を使う場合は `--server-jar <path>` を指定する。スクリプトは公式データジェネレータ（`--reports`）を実行し、`reports/blocks.json` を圧縮形式へ変換する。`generated/` は git 管理外。
+版一覧はlockに記録したファイルの `minecraftVersion`・`dataVersion` から導き、DataVersionの昇順で `mcblueprint versions` に表示する。`tests/test_blockdata.py` は固定SHA-256・スキーマ・出所・ファイル一覧との対応・全版の読み込み・既定値・DataVersionの単調増加を、`tests/test_examples.py` は全版のサンプル検証を確認する。`.gitattributes` の `src/mcblueprint/data/** text eol=lf` により、ReleaseのLFを維持する。
 
 ## 開発フロー
 

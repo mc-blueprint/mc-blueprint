@@ -5,6 +5,108 @@ Operation は Blueprint JSON の `operations` 配列に並べる建築の単位�
 
 本書が Operation の正本である。
 
+## building_junction
+
+異幅・異階数・直交屋根を持つ矩形棟と round/square 塔を接合する。
+旧 `join_buildings` の契約・出力は変更しない。具体例は
+[異階数接合](../examples/building_junction.json) と
+[床段差接合](../examples/building_junction_steps.json) を参照。
+
+| 項目 | 契約 |
+| --- | --- |
+| `element` / `owner` | 同じ一意な接合ID。共有面・支持・屋根の予約を所有する |
+| `buildings` | element を持つ building/tower、または内部計画の translate を2棟以上 |
+| `parts` | `{element, shape}`。施工する各棟を一度ずつ参照。shape は rectangle/round/square |
+| `contacts` | `{first, second, from, to}`。配置座標で両端を含む実共有輪郭を過不足なく指定 |
+| `nodes` | `{id, element, position}`。position は床の1セル上の足元 |
+| `passages` | `{from, to}`。nodes のIDを参照。各接触面に直線の内部通路を指定 |
+| `roofPolicy` | `envelope`、または従来の全幅妻面接合条件を満たす `join` |
+| `wall` / `frame` / `floor` / `stairs` | 共有壁、柱・受け梁、通路床、段差階段の具体ブロック |
+| `roof` | 計画済み translate の `join` で必要な共通の階段屋根材 |
+| `profiles` | translate 施工用の `{element, params, offset}`。内部計画 v2 の値を使用 |
+
+profiles の params は矩形なら width/depth、塔なら radius/shape と、floors/floor_height、
+必要に応じて angle/height/roof/battlement を持つ。角度は0/90/180/270度。
+translate の offset/rotation と profile は一致させる。
+contacts は既存の内部計画 v2 と同じく基礎床層を省略できる。施工側はその床層も所有する。
+矩形・円塔の接触帯には共通の
+`facade_projection.plan_facade_runs` を使い、円を矩形の外接範囲として扱わない。
+
+接触する内部同士の体積重複、偽の接触面、参照不整合、非接続棟、通路の矛盾、
+既存階段・到着域・構造柱・梁・支持柱への侵害、支持や頭上の不足は構造エラー。
+接合帯の生成は各棟から事前に除外し、一つのownerで施工する。外部予約は引き継がず拒否する。
+開口上の梁と端柱を残し、高棟の張り出し柱は低棟内の支持柱で受ける。
+床高差は低い節点の次セルから上り階段を置き、両端に足場を残す。
+通路は幅1、頭上は2セルを確保する。階段の半段上にも必要な頭上空間を確保する。
+新接合内の tower は、stairs が有効なら各階間を直線階段で結ぶ。
+その材は接合の stairs を使い、階高4以上かつ階高が `2 * radius - 4` 以下である必要がある。
+単独 tower の螺旋階段と出力は変更しない。
+
+屋根包絡は同一水平セルの最上面を採り、他棟の壁体に入る屋根と内部の余分な面を除く。
+低棟の妻壁は保持し、高さが切り替わる谷・壁際には wall 材の立上りを入れて閉鎖する。
+屋根・床・壁・trim の元の role は維持し、追加した立上りは wall_main とする。
+屋根の構造検査は owner・構造予約・非airを検査し、role を frame に置き換えない。
+正当な内部接触面だけを外壁評価から除外し、低棟より上の高棟外壁は残す。
+外周角は評価に残し、同じ向きの共有セルは安定した棟順で一度だけ数える。
+支持・梁・屋根の期待セルも評価し、欠損を接合マスクで隠さない。
+同じ棟を複数の接合レコードに含めず、L/T/中庭型は一つの複数棟接合にまとめる。
+
+内部計画 v2 の parts/contacts/passages/roofPolicy は変更しない。
+`materialize_plan` が棟別配色後に接合を施工へ写し、部材IDは実在IDを照合して所属棟へ解決する。
+共有材はID順で先頭の棟の選択材とする。床材に必要な階段形状がなければエラー。
+接合 passage は完成spoolの歩行検査にも含める。emit/resume の外部形式は変更しない。
+
+## Materialize 前の役割入力
+
+生成計画では、ブロック値を `{"role": "wall_main", "shape": "full", "state": {}}` として指定できる。
+`mcblueprint.materialize.materialize()` が必要形状を先に収集し、具体ブロックと既存の重み付き Palette に変換する。
+戻り値の `blueprint` を通常の検証器・loaderへ渡す。役割参照入りJSONを直接 `build` する形式ではない。
+
+対象は基本配置の `block`、`room` の `wall/floor/ceiling/corners`、`building` の `wall/floor/roof/stairs`、
+`roof` の `block/gable/ridgeBlock`、`tower` の `wall/floor/stairs.block/battlement.block`、
+`stairs.base`、`spiral_stairs.column`、`arch` の `block/trim/fill`、`pillar` の `block/base/cap`。
+開口の窓・ドアには従来の具体ブロック値を指定する。`building.roof` は `stairs` 形状を指定し、
+棟用の `slab` も同一familyへ要求する。向き・上下・接続状態は各Operationが付与してから具体値へ解決する。
+`building`・`roof` は基本配置へ展開するため、壁・屋根の混色は単一ブロックへ縮退しない。
+展開時も位置・回転とセル属性を保持し、配置の役割参照をセルのrole属性へ渡す。
+
+```python
+from mcblueprint.materialize import materialize
+
+result = materialize(
+    plan,  # minecraftVersion・operationsなどを持つ計画JSON
+    style="medieval", biome="plains", seed=42,
+    palette=resolved.config["palette"],  # resolve_buildspec() の結果
+)
+concrete = result.blueprint
+```
+
+`palette.materials` は役割ごとに材質名、固定ブロックID、`{"material": "stone", "color": [0.6, 0, 0]}`、
+または色のみのobjectを受け取る。色のみならその様式の当該役割の材質候補を使う。
+材質名と同じ文字列（例 `stone`）は材質指定で、固定IDは `minecraft:stone` のように書く。
+様式の役割・明示材質にない役割、必要形状の欠落、状態不整合は `BlueprintError`。
+固定IDは選び直さず、他形状だけそのfamilyから引き、混色率は0にする。
+固定指定の状態が不正なら、別形状しか要求されていなくても拒否する。
+固定IDに比較面の色がない場合もそのIDを保持し、関係規則の判定に必要なら `color_unavailable` を診断する。
+`floor/path/stairs` の役割と床・階段スロットは、既存traversalが扱える材質・状態に限定する。
+塔はwall材で作る屋上床も判定対象に含め、`stairs.column` の柱は歩行材として制限しない。
+
+候補色は用途別の面（床・道・屋根はtop、その他はside）の5分位点で比較する。
+着色層だけにバイオーム色または固定色を線形sRGBで乗算し、未着色層があれば等分する。
+`variation=0` は候補分布の中央に固定し、増加時は中央から分布全域へ目標色と再選択範囲を広げる。
+同条件・seedで同じ結果になり、役割ごとの乱数はMaterialize段のseedから導出する。
+
+Cの内部関係規則はwall_mainとroof/frameの明度差 `0.04 + 0.24 * contrast` 以上、
+wall_mainとwall_secondaryの彩度差 `0.04 + 0.12 * saturation` 以下、両者が有彩色なら色相差60度以下。
+`saturation` は目標色の彩度倍率 `0.5 + saturation` にも写し、`accent` はaccentの目標彩度と混色率、
+plannerへ返す面積比上限 `0.08 * accent` に写す。これらはCの内部規則であり、受入評価の閾値ではない。
+関係は選ばれた実ブロック色で最大20回評価し、違反規則に関わる非固定の役割だけを再選択する。
+解けなければ違反数・違反量が最小の組合せと
+`diagnostics`（規則・実測値・候補数・試行数）を返す。
+`roles` は役割×必要形状の主ブロック表、`max_area_ratios` はplannerが守る面積比上限。
+混色は主材と近色の副材の2材で、`mix` が副材の使用比率になる。
+役割参照のない既存JSONは内容を変更しない。
+
 ## 目次
 
 | 分類 | type | 概要 |
@@ -31,13 +133,15 @@ Operation は Blueprint JSON の `operations` 配列に並べる建築の単位�
 | 建築 | [`doorway`](#doorway) | 出入口（開口 + ドア） |
 | 建築 | [`window`](#window) | 窓（接続済みガラス板） |
 | 建築 | [`arch`](#arch) | アーチ（半円 / 尖頭 / 平）と開口 |
+| 建築 | [`building`](#building) | 矩形一〜二階建て（固定配置の入口・窓・直進階段・切妻屋根） |
+| 二棟接続 | [`join_buildings`](#join_buildings) | 同床高・同階高・同階数の二棟に一重の共有壁と内部開口 |
 | 建築 | [`room`](#room) | 1 階分の床・壁・天井とドア・窓の開口 |
 | 建築 | [`tower`](#tower) | 塔（外壁・各階の床・螺旋階段・胸壁・窓・入口） |
 | 建築 | [`bridge`](#bridge) | 橋（平橋 / 太鼓橋、欄干、橋脚） |
 | 建築 | [`gate`](#gate) | 城門（アーチの通路、歩廊と胸壁、落とし格子、両脇の塔） |
 | 建築 | [`garden`](#garden) | 畑（耕地・作物・水路）と花壇、柵と門 |
 | 建築 | [`path`](#path) | 道（経由点をつなぐ路面、段差の階段、縁石、街灯） |
-| 部品 | [`component`](#component) | `components/<name>.json` の部品を配置 |
+| 部品 | [`component`](#component) | 利用者部品または同梱パターンモジュールを配置 |
 
 ## 共通の記法
 
@@ -334,11 +438,12 @@ Operation は Blueprint JSON の `operations` 配列に並べる建築の単位�
 
 ### translate
 
-ネストした Operation を平行移動して配置する。
+ネストした Operation を平行移動して配置する。`rotation`指定時は原点まわりの回転を先に適用し、1段の入れ子で両変換を行う。
 
 | キー | 型 | 必須 | 説明 |
 |---|---|---|---|
 | `offset` | `[dx, dy, dz]` | ✓ | 移動量 |
+| `rotation` | 0 / 90 / 180 / 270 | | 原点まわりの回転角（既定0） |
 | `operations` | array | ✓ | ネストした Operation（1 件以上） |
 
 ```json
@@ -346,7 +451,7 @@ Operation は Blueprint JSON の `operations` 配列に並べる建築の単位�
 ```
 
 - 同じ部品を離れた場所に置くときに使う。`repeat` の `count: 1` と同じだが意図が明確になる。
-- bounds: ネストした Operation の bounds を移動したもの。
+- bounds: ネストした Operation の bounds を回転・移動したもの。
 
 ### rotate
 
@@ -625,6 +730,93 @@ Operation は Blueprint JSON の `operations` 配列に並べる建築の単位�
 - 壁は `to.y` まで立ち上がる。天井は内側だけに張るので、外から見た壁は途切れない。屋根は `roof` の `from` / `to` を `to.y` の高さにして重ねる（[examples/cottage.json](../examples/cottage.json)）。
 - 複数階は `room` を階ごとに書く（上の階の `from.y` を下の階の `to.y` にすると、下の天井が上の床になる）。
 
+### building
+
+矩形の一〜二階建て。固定配置の `room` / `stairs` / 切妻 `roof` に展開する。自由間取り、屋根形式の選択、階段位置の変更は扱わない。
+
+| キー | 型 | 必須 | 既定値 | 説明 |
+|---|---|---|---|---|
+| `position` | Pos | ✓ | | 回転前の北西隅の床ブロック位置。回転原点でもある |
+| `width` | integer ≥ 5 | ✓ | | ローカル +x 方向の外寸（両壁を含む） |
+| `depth` | integer ≥ 5 | ✓ | | ローカル +z 方向の外寸。二階建ては `floorHeight + 4` 以上 |
+| `floors` | `1` / `2` | | `1` | 階数 |
+| `floorHeight` | integer ≥ 4 | | `4` | 床ブロック層から次の床・最上階天井層までの高さ |
+| `angle` | `0` / `90` / `180` / `270` | | `0` | position を中心とする時計回りの回転角。ブロック状態の向きも回る |
+| `wall` / `floor` | ブロック | ✓ | | 壁・妻壁／床・天井・階段下地。物理的な完全ブロックを指定する |
+| `roof` | ブロック | ✓ | | `*_stairs`。棟には対応する slab を使う |
+| `stairs` | ブロック | 二階のみ | | `*_stairs`。一階建てでは省略できる |
+| `window` | ブロック | ✓ | | 窓を埋めるガラス等 |
+| `door` | ブロック | ✓ | | `*_door`。入口に付けるドア |
+
+材質は単一ブロックで指定し、Palette は受け付けない。`roof` / `stairs` の `facing` / `half` / `shape` は生成規則が決めるため明示指定を拒否する。ほかのプロパティは通常の版別材質検証を受ける。材質の衝突形状や物理更新の完全なシミュレーションは行わない。
+
+```json
+{
+  "type": "building", "position": [0, 0, 0], "width": 7, "depth": 8,
+  "floors": 2, "floorHeight": 4, "angle": 0,
+  "wall": "stone_bricks", "floor": "oak_planks", "roof": "oak_stairs",
+  "stairs": "oak_stairs", "window": "glass", "door": "oak_door"
+}
+```
+
+標準配置（回転前、position を `[0, 0, 0]` とする）:
+
+- 各階の床層は `y = 階番号 × floorHeight`（階番号は0始まり）。入口下段は一階の床Y+1。壁厚は1で、各階の室内を air で空ける。最上階にも床材の天井を張る。
+- 入口は北壁 `x = floor((width − 1) / 2), z = 0` の幅1・高さ2。偶数幅では中央2セルの西側を選ぶ。ドアは南向きに付ける。
+- 東・南壁に各階1つずつ、壁の内側範囲の中央（偶数なら小さい座標側）へ幅1・高さ2・sill2の窓を置く。二階の北壁にも同じ窓を置く。一階北壁は入口、西壁は階段側なので窓を置かない。
+- 二階への階段は `[1, 1, 2]` から南へ幅1・`floorHeight` 段、`headroom=3`。段の上だけでなく、半段へ移る途中に身体が残る低い側の頭上も空け、上階床を必要箇所だけ開ける。上階到着床は `[1, floorHeight, floorHeight + 2]` で、その上の足元2セルは air。
+- 屋根は最上階天井の高さ `floors × floorHeight` から、棟軸z・軒の出1の切妻屋根。妻壁はwall材。奇数幅はslabの棟、偶数幅は二列の階段が向かい合う頂部となる（既存roofと同じ）。
+
+幅5以上は入口・採光窓を西側階段レーンから分離し、階高4以上は窓上端を次階床の下に収め、階段の頭上を最上階天井の下に収めるために必要。二階の奥行きは階段全段と到着床を外壁内へ収めるため `floorHeight + 4` 以上を生成前に要求する。条件を満たさない寸法は丸めずに拒否する。
+
+Python APIの `BuildingOperation.layout` は生成セルを再解析せず、固定規則から得た不変の `BuildingLayout` を返す。`entrance`（ドア下段）、`entry_direction`（内向き）、`arrivals`（各階の足元セル）、`faces`（開口を含む外周4面の外向き方角とAABB）、`roof_bounds`（軒・棟を含むAABB）、`roof_ridge`（棟軸）を持つ。position / angle 適用後の配置座標であり、外側のtranslate / rotate等による追加変換は含まない。facesの順は回転前の北・東・南・西に対応する。
+
+### join_buildings
+
+既存 `building` 記述を二棟だけ内包し、共有壁と内部開口の生成責任を一つの操作へ置く。初期対応は軸平行の反対向きの面が同じ座標平面で接する、同床高・同階高・同階数（1+1 または 2+2）・壁厚1の二棟。三棟以上、ID参照グラフ、輸入建築の推定、床高差、異階数は扱わない。屋根再接合は `joinRoof` の限定条件だけに対応する。
+
+| キー | 型 | 必須 | 既定値 | 説明 |
+|---|---|---|---|---|
+| `buildings` | building 配列（要素数2） | ✓ | | `type: building` を含む既存記述そのまま。position/angle はこの操作内の配置座標 |
+| `faces` | 方角配列（要素数2） | ✓ | | 各 building の position/angle 適用後の接する外向きの面。互いに反対向き |
+| `wall` | Block | ✓ | | 共有壁の材質。パレット不可 |
+| `openings` | 開口配列（1つ以上） | ✓ | | 各要素は下記の内部開口。重複不可 |
+| `joinRoof` | boolean | | `false` | 全幅の妻面同士が揃う同条件二棟だけを、一続きの切妻屋根にする |
+
+開口は `offset`（integer ≥1）が必須。`floor` は0始まり（既定0）、`width` はinteger ≥1（既定1）、`height` はinteger ≥2（既定2）。共有面の接線軸は east/west 面なら z、それ以外は x。`offset` はその軸の共有範囲の最小座標から数える。両端を1セル以上残し、開口上端はその階の天井層より下に収める。左右・向きによって offset の正方向を変えない。
+
+```json
+{
+  "type": "join_buildings",
+  "buildings": [
+    {"type": "building", "position": [0,0,0], "width": 7, "depth": 10, "floors": 2,
+     "wall": "stone_bricks", "floor": "oak_planks", "roof": "oak_stairs",
+     "stairs": "oak_stairs", "window": "glass", "door": "oak_door"},
+    {"type": "building", "position": [6,0,0], "width": 7, "depth": 10, "floors": 2,
+     "wall": "stone_bricks", "floor": "birch_planks", "roof": "oak_stairs",
+     "stairs": "oak_stairs", "window": "glass", "door": "oak_door"}
+  ],
+  "faces": ["east", "west"], "wall": "bricks",
+  "openings": [{"floor": 0, "offset": 7, "width": 2}, {"floor": 1, "offset": 7, "width": 2}]
+}
+```
+
+共有面長は角を含めて3以上。部分的な接触では実際の共通範囲だけを共有にし、同じ方角の非共有部分の壁・窓を残す。両棟からは共有範囲（基礎床線を含む）へ配置せず、接続操作だけが各セルを一度生成する。開口は air、各階の床・天井の境界行は先頭棟の floor 材、それ以外は指定 wall 材。窓や外装の共有面への配置も抑止する。元の二棟を生成後に壁を削る方式ではない。
+
+主要入口の下段・上段が共有面へ入る場合、または開口の内側1セルの通路がどちらかの階段予約域（土台・頭上・到着を含む）へ入る場合、生成前に拒否する。予約域は固定階段レーンを包むAABBであり、任意モデルの厳密な衝突判定ではない。異階数は低い独立屋根の軒が高い棟の上側非共有外壁・床へかかるため未対応として拒否する。屋根を黙って切除したり壁を後から戻したりしない。`joinRoof` の省略/falseでは屋根そのものを従来の二つのまま保持する。trueでも異階数は扱わない。
+
+`JoinBuildingsOperation.layout` は不変の `JoinLayout`。`buildings` は二つの既存 `BuildingLayout`、`shared_face` は先頭棟の外向き方向と実共有面AABB（床上1〜共通最上天井）、`floor_y` は基礎床Y、`openings` は空気として生成する開口AABBのtuple。各棟のposition/angle適用後で、外側のtranslate/rotate等は含まない。接続面を使う呼出元は外側変換を別途適用する。操作全体を回転する場合は外側のrotateを使えば、最小座標基準のoffsetを手で反転せずに済む。
+
+Pythonの `BuildingOperation.apply_without_face(ctx, face)` は接続操作へ共有面の生成責務を移譲する内部連携用。face は building のposition/angle適用後、外側変換前の座標。`include_roof=False` は屋根全体の生成を接続操作へ移譲する内部切替。汎用マスクや自由な建物削除用APIではない。`stairs_bounds` は同じ座標系の階段予約域で、一階建てではNone。既存 `BuildingLayout` のフィールドは変更しない。固定fixture・比較・未実施項目は [JOINED_BUILDINGS.md](JOINED_BUILDINGS.md)。
+
+#### 切妻屋根の接合（joinRoof）
+
+`joinRoof: true` は、同幅・同じ棟軸・同軒高・同じ段勾配・同じ屋根材で、全幅の妻面同士が揃って接する場合だけに使う。buildingの屋根は固定gable/軒1/一段ごと1ブロックの勾配で、床高・階高・階数一致から軒高も一致する。長さは異なってよい。T/L字の部分接触、直交棟、異幅/材/軒高/勾配、三棟以上、自由形状は生成前に拒否する。勾配や軒を変更する入力は公開しない。
+
+両buildingの個別roofを生成せず、二棟の外周矩形に一つのroofを生成する。内部の妻壁・端の軒は作らず、外周だけに妻壁を置く。屋根面・軒・棟は既存roofの奇数幅slab/偶数幅の向かい合うstairsと同じ形状。二つの外周妻壁はそれぞれ端を持つbuildingのwall材を維持し、建物の配列順で材質を入れ替えない。共有壁の天井行は残し、その上の内部妻壁を作らない。airによる事後削除は行わない。
+
+例は [JOINED_ROOFS.md](JOINED_ROOFS.md)。既存の北中央主入口を共有面へ潰さないため、典型配置は二棟目を180度回転し、ローカル南妻面同士で接する。接合屋根の開始Yは最上階天井以上であり、headroom3の階段/到着予約域と内部開口はその下に収まる。固定fixtureは#106の限定通行モデルでも連続経路を再確認する。`JoinLayout` / `BuildingLayout` の既存フィールドと座標系は不変で、各buildingのroof_boundsは元記述の屋根範囲を表す。操作全体の範囲は従来どおりbounds()から取得する。
+
 ### tower
 
 円形または角形の塔を一括で作る。外壁、各階の床、中央の螺旋階段、屋上（外壁より 1 ブロック張り出す）、胸壁、各階の窓、1 階の入口。内部で `cylinder` / `circle`（角形は `wall` / `floor` / `fill`）、`spiral_stairs`、`window`、`doorway` に展開する。
@@ -759,18 +951,45 @@ Operation は Blueprint JSON の `operations` 配列に並べる建築の単位�
 - 段差は路面の下を埋めない。地形が下がっている場所を登らせるときは、`fill` で段を足しておく。
 - 例: [examples/village_path.json](../examples/village_path.json)（草地と高台をつなぐ道）。
 
-### component
+### landform
 
-`components/<name>.json` に書いた部品を配置する（[FORMAT.md §11](FORMAT.md#11-部品component)）。
+楕円形の丘または矩形の台地を、列ごとの地表高で作る。`from` / `to` は X/Z の範囲と基準 Y を示す（両端を含み、Y は同じ）。`height` は基準 Y からの上昇量。基準面から地表まで列を埋め、地表の最上段に `surface`、その下に `subsurface` を置く。材質はブロック文字列、`{"block": "..."}`、`{"palette": "..."}` のいずれか。
 
 | キー | 型 | 必須 | 既定値 | 説明 |
 |---|---|---|---|---|
-| `name` | string | ✓ | | 部品名（ファイル名から `.json` を除いたもの。`^[a-z0-9_]+$`） |
+| `shape` | `hill` / `plateau` | ✓ | | 楕円形の丘 / 矩形の台地 |
+| `from`, `to` | Pos | ✓ | | X/Z の両端を含む範囲。Y は基準面で一致させる。X/Z は各 3 ブロック以上 |
+| `height` | integer ≥ 1 | ✓ | | 基準 Y から頂上までの高さ。生成上限は通常の bounds 検査に従う |
+| `edgeWidth` | integer ≥ 1 | 台地で ✓ | | 台地の縁の幅。各辺がこの幅以上の内側で平坦になる。丘では指定不可 |
+| `surface` | ブロック または `{ "block" }` / `{ "palette" }` | ✓ | | 各列の最上段 |
+| `subsurface` | ブロック または `{ "block" }` / `{ "palette" }` | ✓ | | 最上段より下から基準 Y まで |
+
+丘は楕円内だけを生成し、正規化した中心距離に比例して高さを減衰させる。矩形範囲の隅は空き、bounds はその隅も含む包括直方体である。偶数寸法では中央の 2 セル（両軸が偶数なら中央の 4 セル）が指定高さになる。台地は矩形の縁で基準高になり、`edgeWidth` に向けて整数の四捨五入（ちょうど半分は上側）で上昇し、内側は平坦になる。各列は z、x の順、列内は基準 Y から上向きに配置する。同じ位置への後続 Operation は既存規則どおり上書きする。
+
+```json
+{ "type": "landform", "shape": "hill", "from": [-8, 63, -8], "to": [8, 63, 8], "height": 7, "surface": "grass_block", "subsurface": "dirt" }
+```
+
+```json
+{ "type": "landform", "shape": "plateau", "from": [20, 63, 0], "to": [34, 63, 14], "height": 5, "edgeWidth": 3, "surface": { "block": "grass_block" }, "subsurface": { "palette": "rock" } }
+```
+
+丘は楕円内の中心を含むセルが最高点で、楕円境界は基準高になる。台地の全列は基準 Y から地表まで連続して書き込まれる。
+
+### component
+
+利用者部品または同梱パターンモジュールを配置する（[FORMAT.md §11](FORMAT.md#11-部品component)）。
+
+| キー | 型 | 必須 | 既定値 | 説明 |
+|---|---|---|---|---|
+| `name` | string | ✓ | | 利用者部品名（`^[a-z0-9_]+$`）または同梱モジュール名（例 `medieval.window`） |
 | `position` | Pos | ✓ | | 部品の原点を置く位置 |
 | `rotation` | `0` / `90` / `180` / `270` | | `0` | 部品の原点を軸に上から見て時計回りに回転 |
 
+ここでの `name` は参照名で、部品データ内の表示名 `name` とは異なる。単純名は利用者の `components/`、ドット名は同梱モジュールから解決する。利用者の `components/` 内のサブディレクトリやドット付きファイル名はドット名の解決に使わない。探索順は [FORMAT.md §11](FORMAT.md#11-部品component) を参照。
+
 ```json
-{ "type": "component", "name": "medieval_window", "position": [14, 2, 2], "rotation": 90 }
+{ "type": "component", "name": "medieval.window", "position": [14, 2, 2], "rotation": 90 }
 ```
 
 - 部品の Operation を、回転 → 平行移動の変換で実行する。`facing` / `axis` / 接続プロパティは自動で回る。
@@ -793,6 +1012,17 @@ Operation は Blueprint JSON の `operations` 配列に並べる建築の単位�
 | `rotation`（看板・旗の 0〜15）、レール `shape` など | 変換しない |
 
 ---
+
+## terrain_density（計画済み局所地形）
+
+`{"type": "terrain_density", "minecraftVersion": "1.21.11", "plan": <密度計画JSON>}`
+は、保存した2D場と形状・接続グラフから地形・水・植生を再生する。
+planは `terrain_density.plan_density(...).to_dict()` で作成する。
+密度planはformatVersion=2で、入力chambersと生成したcaveGraphを保存・照合する。
+旧密度planを含むBlueprint・checkpointはBuildSpecから再生成する（Blueprint外枠はv1）。
+範囲とseedはplanで固定し、minecraftVersionはBlueprintの版に一致させる。
+共通のrole/element/source属性と予約競合規則を継承する。
+主空洞・アーチの条件、領域API、再開と形状照合は [TERRAIN.md](TERRAIN.md#局所3d密度と必須形状h05) を参照。
 
 ## 将来対応
 

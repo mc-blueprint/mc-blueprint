@@ -1,16 +1,21 @@
-"""Command-line entry point for MCBlueprint (see docs/ARCHITECTURE.md section 11).
+"""Command-line entry point for mc-blueprint (see docs/ARCHITECTURE.md section 11).
 
 mcblueprint validate <blueprint.json> [--strict] [--max-dimension N] [--minecraft-version V]
+                                      [--json] [--kind KIND ...] [--path PATH ...]
+                                      [--limit N] [--offset N]
 mcblueprint build    <blueprint.json> [-o DIR|FILE] [--format schem] [--seed N]
                                       [--strict] [--max-dimension N] [--minecraft-version V]
+                                      [--region-size X Y Z]
 mcblueprint inspect  <blueprint.json> [--json] [--max-dimension N] [--minecraft-version V]
 mcblueprint stats    <blueprint.json> [--json] [--seed N] [--max-dimension N]
 mcblueprint preview  <blueprint.json> [-o DIR] [--views top,north,east,isometric] [--scale N]
                                       [--layer Y ...] [--layers A..B|all] [--grid N]
+                                      [--from X Y Z --to X Y Z]
                                       [--seed N] [--max-dimension N] [--minecraft-version V]
 mcblueprint import   <file.schem|.litematic> [-o FILE] [--name NAME] [--minecraft-version V]
                                       [--component] [--description TEXT]
 mcblueprint diff     <a.json> <b.json> [--json] [--max-dimension N]
+mcblueprint traverse <blueprint.json> (--building INDEX | --start X Y Z --end X Y Z) [--json]
 mcblueprint versions [--json]
 mcblueprint check    [PATH ...] [--strict] [--minecraft-version V]
 mcblueprint components [--json] [--minecraft-version V]
@@ -28,7 +33,7 @@ import argparse
 import json
 import sys
 from collections.abc import Sequence
-from functools import reduce
+from hashlib import sha256
 from pathlib import Path
 from typing import Any, TextIO
 
@@ -42,10 +47,11 @@ from mcblueprint.checking import (
     list_components,
 )
 from mcblueprint.design_preset import PartInfo, render_preset
+from mcblueprint.diagnostics import validation_report
 from mcblueprint.diffing import diff_volumes, format_diff, normalize
-from mcblueprint.errors import BlueprintError
+from mcblueprint.errors import BlueprintError, ValidationError
 from mcblueprint.exporters import EXPORTERS
-from mcblueprint.generator import generate
+from mcblueprint.generator import generate, generate_with_report
 from mcblueprint.importers import (
     ImportedSchematic,
     read_schematic,
@@ -53,15 +59,27 @@ from mcblueprint.importers import (
     to_component,
     version_for_data_version,
 )
-from mcblueprint.loader import load_blueprint_dict, read_blueprint_json
+from mcblueprint.loader import read_blueprint_json
 from mcblueprint.model.blueprint import Blueprint
 from mcblueprint.model.vec import AABB, Vec3
 from mcblueprint.operations.base import Operation
+from mcblueprint.operations.building import BuildingOperation
 from mcblueprint.operations.nested import NestedOperation
-from mcblueprint.preview import DEFAULT_VIEWS, VIEWS, uncoloured_blocks, write_previews
+from mcblueprint.pattern_checking import check_patterns
+from mcblueprint.pipeline import GENERATION, generated_blueprint_regions
+from mcblueprint.preview import (
+    DEFAULT_VIEWS,
+    VIEWS,
+    selected_bounds,
+    uncoloured_blocks,
+    write_previews,
+)
 from mcblueprint.preview import Options as PreviewOptions
+from mcblueprint.region_export import export_regions
 from mcblueprint.support import check_support, format_warnings
-from mcblueprint.validator import DEFAULT_MAX_DIMENSION, format_errors, validate
+from mcblueprint.surface_path import SurfacePathError
+from mcblueprint.traversal import check_building, check_route
+from mcblueprint.validator import DEFAULT_MAX_DIMENSION, format_errors, validate, validate_and_load
 from mcblueprint.volume import BlockVolume
 
 EXIT_OK = 0
@@ -87,6 +105,18 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _add_common_arguments(validate_parser)
     _add_strict_argument(validate_parser)
+    validate_parser.add_argument("--json", action="store_true", help="構造化した検証結果を出力")
+    validate_parser.add_argument(
+        "--kind", choices=("schema", "semantic", "support"), action="append", default=[],
+        help="表示する検査の種類（複数指定可）",
+    )
+    validate_parser.add_argument(
+        "--path", action="append", default=[], help="表示するJSONパスの前方一致（複数指定可）",
+    )
+    validate_parser.add_argument(
+        "--limit", type=int, default=None, help="表示上限（0=全件、JSON既定50）",
+    )
+    validate_parser.add_argument("--offset", type=int, default=0, help="一致した結果の開始位置")
 
     build_parser_ = subparsers.add_parser(
         "build", help="validate a blueprint and write the schematic"
@@ -104,6 +134,10 @@ def build_parser() -> argparse.ArgumentParser:
         choices=sorted(EXPORTERS),
         default="schem",
         help="output format (default: schem)",
+    )
+    build_parser_.add_argument(
+        "--region-size", nargs=3, type=int, metavar=("X", "Y", "Z"),
+        help="全生成後に指定寸法で分割し、新規ディレクトリへ manifest と領域を出力",
     )
     _add_seed_argument(build_parser_)
 
@@ -157,6 +191,14 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="N",
         help="draw heavier grid lines with coordinates every N blocks and mark the origin",
     )
+    preview_parser.add_argument(
+        "--from", dest="region_from", nargs=3, type=int, metavar=("X", "Y", "Z"),
+        help="preview region minimum in blueprint coordinates (requires --to)",
+    )
+    preview_parser.add_argument(
+        "--to", dest="region_to", nargs=3, type=int, metavar=("X", "Y", "Z"),
+        help="preview region maximum, inclusive (requires --from)",
+    )
     _add_seed_argument(preview_parser)
 
     import_parser = subparsers.add_parser(
@@ -189,7 +231,7 @@ def build_parser() -> argparse.ArgumentParser:
     versions_parser.add_argument("--json", action="store_true", help="machine-readable output")
 
     check_parser = subparsers.add_parser(
-        "check", help="validate design presets (designs/*.md) and components (components/*.json)"
+        "check", help="validate design presets, components, or pattern libraries"
     )
     check_parser.add_argument(
         "paths",
@@ -267,7 +309,76 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="N",
         help=f"maximum size per axis in blocks (default: {DEFAULT_MAX_DIMENSION})",
     )
+    traversal_parser = subparsers.add_parser(
+        "traverse", help="明示した対象の限定モデルによる通行を検査する"
+    )
+    _add_common_arguments(traversal_parser)
+    _add_seed_argument(traversal_parser)
+    target = traversal_parser.add_mutually_exclusive_group(required=True)
+    target.add_argument("--building", type=int, metavar="INDEX",
+                        help="トップレベルoperationsのbuilding index（0始まり）")
+    target.add_argument("--start", type=int, nargs=3, metavar=("X", "Y", "Z"),
+                        help="開始する立位の足元セル")
+    traversal_parser.add_argument("--end", type=int, nargs=3, metavar=("X", "Y", "Z"),
+                                  help="終了する立位の足元セル（--startと同時指定）")
+    traversal_parser.add_argument("--json", action="store_true", help="機械可読の検査結果")
+    config_parser = subparsers.add_parser("config", help="設定を表示する")
+    config_subparsers = config_parser.add_subparsers(dest="config_command", required=True)
+    config_show = config_subparsers.add_parser("show", help="合成済み設定と値の出所を表示")
+    config_show.add_argument("--set", action="append", default=[], metavar="KEY=VALUE")
+    make_parser = subparsers.add_parser(
+        "make", help="BuildSpecから生成・評価・出力する",
+        description="実測評価とrun記録を出力。終了コード: 0=FAILなし、1=検証・構造、"
+                    "2=引数・I/O・資源不足、3=品質不合格（成果物を保存）。",
+    )
+    make_parser.add_argument("spec", type=Path)
+    make_parser.add_argument("-o", "--output", help="出力先ファイルまたはディレクトリ")
+    make_parser.add_argument("--format", choices=tuple(EXPORTERS))
+    make_parser.add_argument("--seed", type=int)
+    make_parser.add_argument("--set", action="append", default=[], metavar="KEY=VALUE")
+    make_parser.add_argument("--emit", action="append",
+                             choices=("resolve", "site", "massing", "detail", "blueprint"))
+    make_parser.add_argument("--resume", type=Path, help="検証付き中間ファイルから再開")
+    subparsers.add_parser("archetypes", help="対応アーキタイプを1行1件で表示")
+    template = subparsers.add_parser("spec-template", help="コメント付きBuildSpec雛形")
+    from mcblueprint.buildspec import SUPPORTED_ARCHETYPES
+
+    template.add_argument("archetype", choices=SUPPORTED_ARCHETYPES)
+    template.add_argument("--minecraft-version", required=True,
+                          choices=blockdata.supported_versions())
+    help_parser = subparsers.add_parser("help", help="必要な仕様の参照先を表示")
+    help_parser.add_argument("topic", choices=("buildspec", "operations", "materials", "resume"))
+    view_parser = subparsers.add_parser("view", help="実入力を認証付きローカルviewerで表示する")
+    view_parser.add_argument("input", type=Path)
+    view_parser.add_argument("-o", "--output")
+    view_parser.add_argument("--set", action="append", default=[], metavar="KEY=VALUE")
+    view_parser.add_argument("--minecraft-version")
+    _add_render_parser(subparsers)
+    edits_parser = subparsers.add_parser(
+        "apply-edits", help="編集を保存する（再生成しない）",
+        description="editsを検証・保存する。--specは既定で原本を更新する。"
+                    "--inputは置換・削除だけを派生Blueprintへ保存し原本を保つ。再生成は行わない。",
+    )
+    edits_parser.add_argument("edits", type=Path)
+    source = edits_parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--spec", type=Path)
+    source.add_argument("--input", type=Path)
+    edits_parser.add_argument("--scene", type=Path, required=True)
+    edits_parser.add_argument("-o", "--output", type=Path)
+    edits_parser.add_argument("--seed", type=int, help="scene生成時と同じseedを指定する")
+    edits_parser.add_argument("--set", action="append", default=[], metavar="KEY=VALUE",
+                              help="scene生成時と同じ設定の上書きを指定する")
     return parser
+
+
+def _add_render_parser(subparsers) -> None:
+    parser = subparsers.add_parser("render", help="同梱viewerで3D静止画を出力する")
+    parser.add_argument("input", type=Path, nargs="?")
+    parser.add_argument("--setup", action="store_true", help="対応Chromiumだけを取得する")
+    parser.add_argument("--views", help="iso,front,top（既定は全3視点）")
+    parser.add_argument("--out", type=Path, help="画像保存先（既定preview/）")
+    parser.add_argument("--set", action="append", default=[], metavar="KEY=VALUE")
+    parser.add_argument("--minecraft-version")
 
 
 def _add_common_arguments(parser: argparse.ArgumentParser) -> None:
@@ -309,6 +420,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return EXIT_USAGE_ERROR
     commands = {
         "validate": _run_validate,
+        "traverse": _run_traverse,
         "build": _run_build,
         "inspect": _run_inspect,
         "stats": _run_stats,
@@ -319,23 +431,271 @@ def main(argv: Sequence[str] | None = None) -> int:
         "check": _run_check,
         "components": _run_components,
         "design": _run_design,
+        "config": _run_config,
+        "make": _run_make,
+        "archetypes": _run_archetypes,
+        "spec-template": _run_spec_template,
+        "help": _run_help,
+        "view": _run_view,
+        "render": _run_render,
+        "apply-edits": _run_apply_edits,
     }
     try:
         paths = components.default_search_paths(getattr(args, "blueprint", None))
         with components.component_search_paths(paths):
             return commands[args.command](args, sys.stdout)
+    except SurfacePathError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return EXIT_VALIDATION_ERROR
     except BlueprintError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return EXIT_USAGE_ERROR
 
 
+def _run_render(args: argparse.Namespace, out: TextIO) -> int:
+    from mcblueprint.assets import ensure_assets
+    from mcblueprint.render import VIEWS, render, setup
+    from mcblueprint.viewer_input import prepare_input
+
+    if args.setup:
+        if (args.input is not None or args.views is not None
+                or args.out is not None or args.set or args.minecraft_version):
+            raise BlueprintError("--setupは入力・描画オプションと併用できません")
+        setup()
+        return EXIT_OK
+    if args.input is None:
+        raise BlueprintError("入力を指定するか、初回は render --setup を実行してください")
+    views = tuple((args.views if args.views is not None else "iso,front,top").split(","))
+    if not views or len(set(views)) != len(views) or any(v not in VIEWS for v in views):
+        raise BlueprintError("--viewsはiso,front,topから重複なしで指定してください")
+    try:
+        prepared = prepare_input(args.input, overrides=args.set,
+                                 minecraft_version=args.minecraft_version)
+        assets = ensure_assets(prepared.scene["minecraftVersion"], prepared.config["assets"])
+        for path in render(prepared, assets, args.out or Path("preview"), views=views, out=out):
+            print(f"Wrote {path.as_posix()}", file=out)
+    except (OSError, ValueError) as exc:
+        raise BlueprintError(f"render: {exc}") from exc
+    return EXIT_OK
+
+
+def _run_view(args: argparse.Namespace, out: TextIO) -> int:
+    from mcblueprint.assets import ensure_assets
+    from mcblueprint.viewer_input import prepare_input
+    from mcblueprint.viewer_server import serve
+
+    try:
+        prepared = prepare_input(args.input, output=args.output, overrides=args.set,
+                                 minecraft_version=args.minecraft_version)
+        assets = ensure_assets(prepared.scene["minecraftVersion"], prepared.config["assets"])
+        serve(prepared, assets, open_browser=prepared.config["preview"]["open_browser"], out=out)
+    except (OSError, ValueError) as exc:
+        raise BlueprintError(f"view: {exc}") from exc
+    return EXIT_OK
+
+
+def _run_apply_edits(args: argparse.Namespace, out: TextIO) -> int:
+    from mcblueprint.viewer_input import apply_input_edits
+
+    overrides = args.set.copy()
+    if args.seed is not None:
+        overrides.append(f"seed={args.seed}")
+    notes = []
+    try:
+        path = apply_input_edits(args.edits, args.spec or args.input, args.scene,
+                                 output=args.output, spec=args.spec is not None, notes=notes,
+                                 overrides=overrides)
+    except (OSError, ValueError) as exc:
+        raise BlueprintError(f"apply-edits: {exc}") from exc
+    print(f"Wrote {path.as_posix()}", file=out)
+    for note in notes:
+        print("メモ " + json.dumps(note, ensure_ascii=False), file=out)
+    return EXIT_OK
+
+
+def _run_config(args: argparse.Namespace, out: TextIO) -> int:
+    from mcblueprint.buildspec import resolve_buildspec
+
+    result = resolve_buildspec(overrides=args.set)
+    print(
+        json.dumps(
+            {"config": result.config, "sources": result.origins}, ensure_ascii=False, indent=2
+        ),
+        file=out,
+    )
+    return EXIT_OK
+
+
+def _run_make(args: argparse.Namespace, out: TextIO) -> int:
+    from mcblueprint.pipeline import PipelineError, make, preview_make
+
+    overrides = args.set.copy()
+    if args.format is not None:
+        overrides.append(f"output.format={args.format}")
+    if args.seed is not None:
+        overrides.append(f"seed={args.seed}")
+    try:
+        result = make(args.spec, output=args.output, emit=args.emit, resume=args.resume,
+                      overrides=overrides)
+    except PipelineError as exc:
+        print(f"FAIL {exc} {args.spec}", file=out)
+        return exc.code
+    except (OSError, BlueprintError) as exc:
+        print(f"FAIL Resolve: {exc} {args.spec}", file=out)
+        cause = exc
+        while cause.__cause__ is not None:
+            cause = cause.__cause__
+        return 2 if isinstance(cause, OSError) else 1
+    for line in result.diagnostics:
+        print(line, file=out)
+    print(f"Wrote {result.output.as_posix()}", file=out)
+    print(f"Run {result.record.as_posix()}", file=out)
+    try:
+        preview_make(result, Path(args.spec), overrides=overrides, out=out)
+    except PipelineError as exc:
+        print(f"FAIL {exc} {args.spec}", file=out)
+        return exc.code
+    return result.code
+
+
+def _run_archetypes(args: argparse.Namespace, out: TextIO) -> int:
+    print("house 住宅（1〜2階、gable/hip、最小内装）", file=out)
+    print("tower 塔（round/square、階段・各階床・胸壁）", file=out)
+    print("castle 城郭（medieval、medium以上、城壁・接合棟・塔・門・堀）", file=out)
+    for name in ("town", "city"):
+        print(f"{name} 街並み（medieval、接道区画・複合棟・広場・井戸・市場）", file=out)
+    from mcblueprint.buildspec import SUPPORTED_ARCHETYPES
+
+    for name in SUPPORTED_ARCHETYPES[3:]:
+        if name in ("town", "city"):
+            continue
+        print(f"{name} 特徴語彙のみ対応（planner未対応）", file=out)
+    return EXIT_OK
+
+
+def _run_spec_template(args: argparse.Namespace, out: TextIO) -> int:
+    features = ("  floors: 2\n  floor_height: 4\n  roof: gable" if args.archetype == "house"
+                else "  shape: round\n  floors: 3\n  floor_height: 4\n  battlement: true")
+    if args.archetype not in ("house", "tower"):
+        import yaml
+
+        from mcblueprint.buildspec import feature_defaults
+
+        defaults = feature_defaults(args.archetype,
+                                    "huge" if args.archetype == "underground_city" else "small")
+        features = yaml.safe_dump(defaults, sort_keys=False).rstrip()
+        features = "\n".join("  " + line for line in features.splitlines())
+    elements = (f"# 既知の棟IDのパラメータだけ編集できる。\n# elements:\n"
+                f"#   {args.archetype}#1:\n#     angle: 90" if args.archetype in ("house", "tower")
+                else "# このarchetypeのplannerは未対応です。")
+    if args.archetype == "castle":
+        elements = "# 主棟 house#1、付属棟 house#2/#3、塔 tower#1…を計画する。"
+    if args.archetype in ("town", "city"):
+        elements = "# 区画内の棟 house#1…を計画する。L/T型は複数棟で構成する。"
+    if args.archetype == "underground_city":
+        elements = "# 地下区画の棟 house#1…を計画する。屋根と天井の余裕が必要。"
+    if args.archetype == "cave":
+        elements = "# 主空洞と入口経路を計画する。entrancesは1〜4。"
+    site_planner = args.archetype in ("castle", "town", "city", "cave", "underground_city")
+    scale = "medium" if site_planner else "small"
+    size = "[64, 48, 64]" if site_planner else "[32, 32, 32]"
+    if args.archetype == "underground_city":
+        scale, size = "huge", "[256, 128, 256]"
+    styles = (f"{args.archetype}はmedievalに対応。" if site_planner
+              else "medieval / japanese / modern")
+    print(f'''# 対象版を明示し、敷地は軒・胸壁を含む上限にする。
+formatVersion: 1
+minecraftVersion: "{args.minecraft_version}"
+archetype: {args.archetype}
+# {styles}
+style: medieval
+# tiny / small / medium / large / huge。size指定が優先。
+scale: {scale}
+# size: {size}
+seed: 42
+site:
+  terrain: none
+  biome: plains
+features:
+{features}
+# none / minimal。furnishedはDで対応。
+interior: minimal
+# 材質名または固定ブロックIDで指定する。
+# materials:
+#   wall_main: minecraft:stone_bricks
+#   frame: minecraft:oak_log
+{elements}
+# config:
+#   weathering:
+#     age: 0.4''', file=out)
+    return EXIT_OK
+
+
+def _run_help(args: argparse.Namespace, out: TextIO) -> int:
+    topics = {
+        "buildspec": ("docs/BUILDSPEC.md", "語彙・寸法・要素編集"),
+        "operations": ("docs/OPERATIONS.md", "Operation一覧・引数・組合せ"),
+        "materials": ("docs/OPERATIONS.md#materialize-前の役割入力", "材質・配色"),
+        "resume": ("docs/BUILDSPEC.md#中間出力と再開", "hash・engine・データ検証"),
+    }
+    path, description = topics[args.topic]
+    print(description, file=out)
+    print("https://github.com/mc-blueprint/mc-blueprint/blob/develop/" + path, file=out)
+    return EXIT_OK
+
+
 def _run_validate(args: argparse.Namespace, out: TextIO) -> int:
+    if args.offset < 0 or (args.limit is not None and args.limit < 0):
+        raise BlueprintError("--limit と --offset は0以上を指定してください")
     data = _read_blueprint(args)
-    errors = validate(data, max_dimension=args.max_dimension)
-    print(format_errors(errors), file=out)
+    blueprint, errors = validate_and_load(
+        data, max_dimension=args.max_dimension, base_dir=args.blueprint.parent,
+    )
+    if args.json or args.kind or args.path or args.limit is not None or args.offset:
+        warnings = []
+        if not errors:
+            assert blueprint is not None
+            try:
+                warnings = check_support(generate(blueprint))
+            except SurfacePathError as exc:
+                errors = [
+                    ValidationError("surfacePath", issue.reason, value=issue.position.to_list())
+                    for issue in exc.issues
+                ]
+        report = validation_report(
+            args.blueprint.as_posix(), errors, warnings, strict=args.strict,
+            kinds=args.kind, paths=args.path,
+            limit=args.limit if args.limit is not None else (50 if args.json else 0),
+            offset=args.offset,
+        )
+        if args.json:
+            print(json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False), file=out)
+        else:
+            for item in report["diagnostics"]:
+                target = item["path"] if item["path"] is not None else item["position"]
+                print(f"{item['severity'].upper()} {target}: {item['message']}", file=out)
+                if item["value"] is not None:
+                    print(f"  Current value: {item['value']}", file=out)
+            counts = report["counts"]
+            print(
+                f"{counts['errors']} error(s), {counts['warnings']} warning(s); "
+                f"shown {counts['shown']}, omitted {counts['omitted']}, "
+                f"filtered out {counts['filteredOut']}.", file=out,
+            )
+            if counts["omitted"] or counts["filteredOut"]:
+                print(report["retrieval"]["hint"], file=out)
+        return report["exitCode"]
+
     if errors:
+        print(format_errors(errors), file=out)
         return EXIT_VALIDATION_ERROR
-    volume = generate(load_blueprint_dict(data))
+    assert blueprint is not None
+    volume, foundation = generate_with_report(blueprint)
+    print(format_errors(errors), file=out)
+    if foundation is not None:
+        print("Foundation: " + json.dumps(foundation.to_json(), ensure_ascii=False), file=out)
+    if blueprint.surface_path is not None:
+        print("SurfacePath: " + json.dumps(blueprint.surface_path.result.to_json()), file=out)
     return _report_warnings(volume, args.strict, out)
 
 
@@ -358,21 +718,63 @@ def _read_blueprint(args: argparse.Namespace) -> dict[str, Any]:
     return data
 
 
-def _load_validated(args: argparse.Namespace, out: TextIO) -> Blueprint | None:
+def _load_validated(
+    args: argparse.Namespace, out: TextIO, *, data: dict[str, Any] | None = None,
+) -> Blueprint | None:
     """Validate and load; prints the errors and returns None when invalid."""
-    data = _read_blueprint(args)
-    errors = validate(data, max_dimension=args.max_dimension)
+    data = _read_blueprint(args) if data is None else data
+    blueprint, errors = validate_and_load(
+        data, max_dimension=args.max_dimension, base_dir=args.blueprint.parent,
+    )
     if errors:
         print(format_errors(errors), file=out)
         return None
-    return load_blueprint_dict(data)
+    return blueprint
 
 
 def _run_build(args: argparse.Namespace, out: TextIO) -> int:
-    blueprint = _load_validated(args, out)
+    data = _read_blueprint(args)
+    metadata = data.get("metadata")
+    generation = metadata.get("generation") if isinstance(metadata, dict) else None
+    if isinstance(generation, dict) and generation.get("mode") == "buildspec-v1":
+        from mcblueprint.pipeline import export_generated_blueprint
+
+        blueprint = _load_validated(args, out, data=data)
+        if blueprint is None:
+            return EXIT_VALIDATION_ERROR
+        if args.region_size is not None:
+            raise BlueprintError("make由来Blueprintのbuildは単一出力に対応します")
+        path = resolve_output_path(args.output, args.blueprint, EXPORTERS[args.format].extension)
+        count, first = export_generated_blueprint(blueprint, path, format=args.format,
+                                                 seed=args.seed, strict=args.strict)
+        if count:
+            print(f"WARNING support={count} {first}", file=out)
+            if args.strict:
+                print("Not written because of warnings (--strict).", file=out)
+                return EXIT_VALIDATION_ERROR
+        print(f"Wrote {path.as_posix()}", file=out)
+        return EXIT_OK
+    if args.region_size is not None and any(value <= 0 for value in args.region_size):
+        raise BlueprintError("分割寸法は各軸とも正整数にしてください")
+    input_hash = None
+    if args.region_size is not None:
+        try:
+            raw = args.blueprint.read_bytes()
+        except OSError as exc:
+            raise BlueprintError(f"Cannot read blueprint file {args.blueprint}: {exc}") from exc
+        input_hash = sha256(raw).hexdigest()
+        try:
+            data = json.loads(raw.decode("utf-8"))
+        except (ValueError, UnicodeError) as exc:
+            raise BlueprintError(f"Invalid JSON in {args.blueprint}: {exc}") from exc
+        if not isinstance(data, dict):
+            raise BlueprintError(f"Blueprint root must be a JSON object: {args.blueprint}")
+        if args.minecraft_version is not None:
+            data["minecraftVersion"] = args.minecraft_version
+    blueprint = _load_validated(args, out, data=data)
     if blueprint is None:
         return EXIT_VALIDATION_ERROR
-    volume = generate(blueprint, seed=args.seed)
+    volume, foundation = generate_with_report(blueprint, seed=args.seed)
     warnings = check_support(volume)
     if warnings:
         print(format_warnings(warnings), file=out)
@@ -380,16 +782,29 @@ def _run_build(args: argparse.Namespace, out: TextIO) -> int:
         if args.strict:
             print("Not written because of warnings (--strict).", file=out)
             return EXIT_VALIDATION_ERROR
-    exporter = EXPORTERS[args.format]()
-    out_path = resolve_output_path(args.output, args.blueprint, exporter.extension)
-    exporter.export(volume, blueprint, out_path)
+    if args.region_size is not None:
+        out_dir = (Path(args.output) if args.output
+                   else DEFAULT_OUTPUT_DIR / (args.blueprint.stem + "-regions"))
+        manifest = export_regions(
+            volume, blueprint, out_dir, region_size=Vec3(*args.region_size),
+            input_sha256=input_hash, format=args.format, seed=args.seed,
+        )
+        print(f"Wrote {manifest.as_posix()}", file=out)
+    else:
+        exporter = EXPORTERS[args.format]()
+        out_path = resolve_output_path(args.output, args.blueprint, exporter.extension)
+        exporter.export(volume, blueprint, out_path)
 
-    bounds = volume.bounds()
-    assert bounds is not None  # export() rejects empty volumes
-    size = bounds.size
-    print(f"Wrote {out_path.as_posix()}", file=out)
-    print(f"Bounds: {bounds}  ({size.x} x {size.y} x {size.z})", file=out)
-    print(f"Blocks: {len(volume)}", file=out)
+        bounds = volume.bounds()
+        assert bounds is not None  # export() rejects empty volumes
+        size = bounds.size
+        print(f"Wrote {out_path.as_posix()}", file=out)
+        print(f"Bounds: {bounds}  ({size.x} x {size.y} x {size.z})", file=out)
+        print(f"Blocks: {len(volume)}", file=out)
+    if foundation is not None:
+        print("Foundation: " + json.dumps(foundation.to_json(), ensure_ascii=False), file=out)
+    if blueprint.surface_path is not None:
+        print("SurfacePath: " + json.dumps(blueprint.surface_path.result.to_json()), file=out)
     return EXIT_OK
 
 
@@ -428,7 +843,7 @@ def _run_inspect(args: argparse.Namespace, out: TextIO) -> int:
 
 def inspect_blueprint(blueprint: Blueprint) -> dict[str, Any]:
     """Metadata and analytic bounds (no generation) as a JSON-friendly dict."""
-    bounds: AABB = reduce(AABB.union, (op.bounds() for op in blueprint.operations))
+    bounds = blueprint.bounds()
     return {
         "name": blueprint.name,
         "minecraftVersion": blueprint.minecraft_version,
@@ -453,6 +868,41 @@ def count_operations(operations: Sequence[Operation]) -> int:
         if isinstance(op, NestedOperation):
             total += count_operations(op.operations)
     return total
+
+
+def _run_traverse(args: argparse.Namespace, out: TextIO) -> int:
+    if (args.start is None) != (args.end is None):
+        raise BlueprintError("--start と --end は同時に指定してください")
+    if args.building is not None and args.end is not None:
+        raise BlueprintError("--building と --end は同時指定できません")
+    blueprint = _load_validated(args, out)
+    if blueprint is None:
+        return EXIT_VALIDATION_ERROR
+    selected = None
+    if args.building is not None:
+        index = args.building
+        if index < 0 or index >= len(blueprint.operations):
+            raise BlueprintError("--building の index が operations の範囲外です")
+        selected = blueprint.operations[index]
+        if not isinstance(selected, BuildingOperation):
+            raise BlueprintError("--building はトップレベルの building を指定してください")
+    volume = generate(blueprint, seed=args.seed)
+    if selected is not None:
+        results = check_building(volume, selected.layout, blueprint.minecraft_version)
+    else:
+        results = (check_route(volume, Vec3.from_seq(args.start), Vec3.from_seq(args.end),
+                               blueprint.minecraft_version),)
+    if args.json:
+        print(json.dumps({"movementModel": "walk-straight-v1",
+                          "results": [r.to_dict() for r in results]},
+                         ensure_ascii=False, indent=2), file=out)
+    else:
+        print("限定モデルの検査結果（実機全動作の保証ではありません）", file=out)
+        for result in results:
+            print(f"{result.status}: {result.start} → {result.end}", file=out)
+            for issue in result.issues[:8]:
+                print(f"  {issue.position}: {issue.reason} ({issue.block})", file=out)
+    return EXIT_OK if all(r.status == "reachable" for r in results) else EXIT_VALIDATION_ERROR
 
 
 def _run_stats(args: argparse.Namespace, out: TextIO) -> int:
@@ -535,28 +985,49 @@ def _run_preview(args: argparse.Namespace, out: TextIO) -> int:
         raise BlueprintError("--scale must be >= 1")
     if args.grid is not None and args.grid < 1:
         raise BlueprintError("--grid must be >= 1")
+    if (args.region_from is None) != (args.region_to is None):
+        raise BlueprintError("--from and --to must be specified together")
+    try:
+        region = (
+            AABB(Vec3.from_seq(args.region_from), Vec3.from_seq(args.region_to))
+            if args.region_from is not None else None
+        )
+    except ValueError as exc:
+        raise BlueprintError(f"Invalid preview region: {exc}") from None
     blueprint = _load_validated(args, out)
     if blueprint is None:
         return EXIT_VALIDATION_ERROR
-    volume = generate(blueprint, seed=args.seed)
+    generation = (blueprint.metadata or {}).get("generation", {})
+    if isinstance(generation, dict) and generation.get("mode") == GENERATION:
+        volume = BlockVolume()
+        for generated_region in generated_blueprint_regions(blueprint, seed=args.seed):
+            for pos, state in generated_region.volume:
+                if generated_region.core.contains(pos):
+                    volume.set(pos, state, generated_region.volume.attributes(pos))
+    else:
+        volume = generate(blueprint, seed=args.seed)
     bounds = volume.bounds()
     if bounds is None:
         raise BlueprintError("Nothing to preview: no blocks were generated")
+    bounds = selected_bounds(bounds, region)
     layers = sorted(set(args.layer) | set(_parse_layers(args.layers, bounds)))
     outside = [y for y in layers if not bounds.min.y <= y <= bounds.max.y]
     if outside:
         raise BlueprintError(
-            f"Layer(s) {', '.join(map(str, outside))} are outside the structure "
+            f"Layer(s) {', '.join(map(str, outside))} are outside the preview bounds "
             f"(y {bounds.min.y}..{bounds.max.y})"
         )
-    missing = uncoloured_blocks(volume)
+    missing = uncoloured_blocks(volume, blueprint.minecraft_version)
     if missing:
         print(
-            f"WARNING: no preview colour for {', '.join(missing)} (drawn grey; add them to "
-            "src/mcblueprint/data/colors.json)",
+            f"WARNING: no blockdata face colour for {', '.join(missing)} "
+            "(using plains water tint or same-material median)",
             file=out,
         )
-    options = PreviewOptions(scale=args.scale, grid=args.grid, origin=blueprint.origin)
+    options = PreviewOptions(
+        scale=args.scale, grid=args.grid, origin=blueprint.origin,
+        region=region, source=str(args.blueprint.resolve()), version=blueprint.minecraft_version,
+    )
     out_dir = Path(args.output) if args.output else DEFAULT_PREVIEW_DIR
     for path in write_previews(
         volume, out_dir, args.blueprint.stem, views, layers=layers, options=options
@@ -622,12 +1093,20 @@ def _run_import(args: argparse.Namespace, out: TextIO) -> int:
 
 
 def _run_check(args: argparse.Namespace, out: TextIO) -> int:
+    default_paths = not args.paths
     paths = list(args.paths) or [Path(name) for name in DEFAULT_TARGETS if Path(name).is_dir()]
     if not paths:
         raise BlueprintError(
             "Nothing to check: give paths or run where designs/ or components/ exist"
         )
-    results = check_paths(paths, args.minecraft_version)
+    results = []
+    for path in paths:
+        if path.name != "designs" and (path / "styles").is_dir():
+            results.extend(check_patterns(path, args.minecraft_version))
+        else:
+            results.extend(check_paths([path], args.minecraft_version))
+    if default_paths:
+        results.extend(check_patterns(components.PATTERNS_DIR.parent, args.minecraft_version))
     errors = warnings = 0
     for result in results:
         if result.ok and not result.warnings:
@@ -655,7 +1134,7 @@ def _run_components(args: argparse.Namespace, out: TextIO) -> int:
     results = list_components(components.search_paths(), args.minecraft_version)
     rows = [
         {
-            "name": result.path.stem,
+            "name": result.name,
             "path": result.path.as_posix(),
             "size": result.size.to_list() if result.size is not None else None,
             "description": result.description,
@@ -690,10 +1169,10 @@ def _load_volume(path: Path, version_override: str | None, out: TextIO) -> tuple
         data = read_blueprint_json(path)
         if version_override is not None and isinstance(data, dict):
             data["minecraftVersion"] = version_override
-        errors = validate(data)
+        blueprint, errors = validate_and_load(data, base_dir=path.parent)
         if errors:
             raise BlueprintError(f"{path} is not a valid blueprint:\n{format_errors(errors)}")
-        blueprint = load_blueprint_dict(data)
+        assert blueprint is not None
         search = (*components.default_search_paths(path), *components.search_paths())
         with components.component_search_paths(search):
             return generate(blueprint), blueprint.minecraft_version
@@ -834,12 +1313,14 @@ def _run_diff(args: argparse.Namespace, out: TextIO) -> int:
     for path in (args.blueprint, args.other):
         data = read_blueprint_json(path)
         with components.component_search_paths(components.default_search_paths(path)):
-            errors = validate(data, max_dimension=args.max_dimension)
+            blueprint, errors = validate_and_load(
+                data, max_dimension=args.max_dimension, base_dir=path.parent,
+            )
             if errors:
                 print(f"{path}:", file=out)
                 print(format_errors(errors), file=out)
                 return EXIT_VALIDATION_ERROR
-            blueprint = load_blueprint_dict(data)
+            assert blueprint is not None
             volumes.append(normalize(generate(blueprint), blueprint))
     result = diff_volumes(volumes[0], volumes[1])
     if args.json:

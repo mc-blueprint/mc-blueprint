@@ -36,11 +36,16 @@ _BUILTIN_MODULES = (
     "window",
     "arch",
     "room",
+    "building",
+    "join_buildings",
     "tower",
+    "building_junction",
     "bridge",
     "gate",
     "garden",
     "path",
+    "landform",
+    "terrain_density",
     "component",
 )
 for _name in _BUILTIN_MODULES:

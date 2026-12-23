@@ -1,6 +1,6 @@
 # アーキテクチャ
 
-MCBlueprint の内部構成と各モジュールの責務を定義する。実装は本書に従う。
+mc-blueprint の内部構成と各モジュールの責務を定義する。実装は本書に従う。
 Blueprint JSON の仕様は [FORMAT.md](FORMAT.md)、Operation の仕様は [OPERATIONS.md](OPERATIONS.md) を参照。
 
 ## 1. 処理フロー
@@ -30,6 +30,78 @@ output/house.schem
 AI エージェントは Blueprint JSON を書くところまでを担当し、Minecraft 固有のデータ形式は Validator / Generator / Exporter が担当する。この境界を崩さない。
 
 ## 2. モジュール構成
+
+### 領域生成API（BuildSpec経路の接続用）
+
+`generate_regions(blueprint, limits=GenerationLimits(...), seed=None,
+reference_radius=0, reverse=False)` は `GeneratedRegion(core, volume)` を逐次返す。
+既存CLIの `generate()` / `generate_with_report()` は引き続き全体の `BlockVolume`
+を返し、従来の共有 `random.Random(seed)` を使う。新しいAPIのCLI接続は別の責務。
+
+- `GenerationLimits.region` は `(64, None, 64)`、`halo` は16、`max_memory_mb` は2048が既定。
+  高さのNoneは全高。参照半径がhaloを超える場合は実効haloを広げる。
+- `volume` はhalo付きの `RegionVolume`。配置と `attributes(pos)` は世界座標で参照する。
+  `core` だけを出力・集計し、haloは後処理の参照に使う。領域外のgetはNone、setはエラー。
+  消費側は1領域ずつ処理して参照を解放する。イテレータは過去の領域を蓄積しない。
+- `RegionVolume` はuint32のブロック添字と属性添字を別配列に持ち、それぞれをパレット化する。
+  `CellAttributes` のrole/element/face/reserved/owner/source/operationをブロックと同時に更新する。
+  未配置と明示airは区別する。予約airは通常セルと同じく保持する。
+- 入力パスまたはid、親子関係、繰返しの変換から安定子IDを作る。段seedは
+  UTF-8・空白なしJSON `[seed, stage, element]` のSHA-256を整数化する。
+  新経路のPalette抽選にはさらに安定子ID・世界座標・用途mixを使う。
+  分割サイズと領域列挙順は乱数へ含めない。
+- Operationの解析boundsで領域と交差しない操作を除く。fill/replaceは配置・参照の
+  ローカル矩形も切り詰める。他の局所形状はセルを逐次列挙して領域内だけを保持する。
+  セルへの適用順は入力のOperation順を守る。
+- 領域のfillは矩形の配列スライスへ一括配置する。段seed・OperationのJSONとSHA prefixを
+  再利用し、セルごとのSHA-256から従来と同じ整数seedを作る。
+  MT19937の整数seed初期化と初回53bit抽選をNumPyでまとめ、累積重みをsearchsortedで選ぶ。
+  初回値は[CPythonの整数seed実装](https://github.com/python/cpython/blob/3.12/Modules/_randommodule.c)
+  に合わせる。旧経路のRandomと領域経路の修正前の値を変えない。
+- haloを縮めず、32立方以下のタイルと要求矩形の交差部分だけ抽選し、
+  同じ矩形・seed・Paletteの抽選添字を上限24MiBのLRUで再利用する。
+  小矩形のキー・配列ヘッダ等も1件1024 bytesとして予算に含める。
+  属性や全体BlockVolumeはキャッシュしない。低メモリではタイルとMTのバッチを小さくする。
+- join_buildingsの子もregistryで共通属性を読み、専用実行時も子の属性スコープを適用する。
+  共有面・接合屋根はjoinが所有する。接合内の後段屋根が最終配置するセルは、宣言矩形を
+  使って先行する子から責務を移譲し、それ以外では子の明示属性・予約を保持する。
+- 非局所copyは領域の列挙前にネスト・部品・複合操作も含めて拒否する。
+  元地形は領域窓へ読み込み、foundation・surfacePathの列計画を先に適用する。
+  道路の完成検査はcoreと必要haloで行い、支持・路面・頭上をWeatherの通行保護域にする。
+  従来generateと旧TerrainSnapshotの対応は維持する。
+- メモリ予算はセルあたり64 bytes（配置・属性配列と後段snapshot・距離配列の余裕）と
+  Operationあたり4096 bytesに、混色用MTバッチ・LRU・生成中タイルの余裕を足して判定する。
+  MTは予算の1/4以内、LRUは1/8以内かつ24MiB以下とし、部品内のPaletteも考慮する。
+  超過時は最長のcore軸を半減し、
+  最小coreと必要haloでも収まらなければBlueprintError。haloや精度は縮めない。
+  予算は生成用の見積りであり、入力・Pythonランタイムを含むRSSの強制上限ではない。
+  `volume.nbytes` は2本のセル配列だけの実バイト数で、RSSとは区別する。
+
+makeでは計画・入力の共有参照を一度だけ数え、Python・同梱データ・圧縮用の64MiBを
+上限から引く。残予算の1/2を生成とWeather、1/4をCriticの計画索引・要約、1/4を
+scene出典表・spoolパレットと行処理へ配賦する。Critic確定後は索引・要約を解放し、
+歩行探索へ1/2、行キャッシュへ最大1/8を使う。出典表は1件4096 bytes、出力パレットは
+1状態2048 bytesとして上限を検査する。emit Blueprintのbuildでも入力を差し引き、
+生成へ残予算の3/4、検査・出力へ1/4を残す。NBT出力には、この1/4から出典表・
+spoolパレット・行キャッシュの保持分を引いた上限を渡す。Litematicの全セル添字と
+packed配列、SchemのVarInt列、NBT直列化時の複製・一時領域を確保前に見積り、
+収まらなければBlueprintError。出力の符号化・順序は変えない。保持計画や必要haloが収まらない場合は
+明示失敗し、領域配列だけが収まることを全体予算の成立とみなさない。
+これらは保持量と作業領域の見積りであり、OSのRSS強制上限ではない。
+独立プロセスのピークRSSは性能記録で別に確認する。
+
+Weatherは限定領域のuint配列で半径打切りのL1水距離と6面の露出を求め、遷移可能な
+配置セルと植生の支持候補に隣接する空セルだけを元の(y,z,x)順で検査する。
+予約air、導出乱数、snapshotからの候補決定と同時適用は維持する。
+Criticの構造・外壁計画は32×16×32のタイルで候補を絞り、任意AABBのcore内だけを
+集計する。投影規則は既存実装を使い、同じセル・建物の最寄り面距離を再利用する。
+歩行は不変の完成spoolに対する複数経路で立位判定を件数上限付きで再利用し、
+各経路の探索順・経路・診断順を保つ。
+支持検査の完成spool走査は行ごとにキャッシュを参照し、未配置だけを配列で除く。
+明示air、coreの切詰め、(y,z,x)の列挙順は維持する。
+
+NumPyは既存nbtlibの間接依存を利用するだけでなく、Python 3.12対応の下限1.26を
+直接依存として宣言する。NBT実装・設定フレームワークは追加しない。
 
 ```text
 src/mcblueprint/
@@ -71,9 +143,8 @@ src/mcblueprint/
 ├─ schema/
 │  └─ blueprint.schema.json   パッケージ同梱の JSON Schema（リポジトリの schema/ と同一）
 └─ data/
-   ├─ versions.json     { "<minecraftVersion>": { "dataVersion": <int> } }
-   ├─ colors.json       プレビュー用の近似色
-   └─ blocks/<minecraftVersion>.json
+   ├─ lock.json         同梱データの出所・版・commit・SHA-256
+   └─ blockdata/        blockdata-<minecraftVersion>.json と固定版スキーマ
 ```
 
 依存の向き: `cli` → `loader` / `validator` / `generator` / `exporters` → `operations` / `volume` / `model` / `blockdata`。下位モジュールは上位を import しない。
@@ -187,6 +258,10 @@ class ExecutionContext:
 ### ComponentOperation（`operations/component.py`, `components.py`）
 
 `components/<name>.json` を読み、その Operation 群を回転 → 平行移動の Transform と部品ローカルの Palette（`ExecutionContext.child(transform, palettes=...)` で呼び出し元の Palette を ChainMap で覆う）で実行する。探索パスは `components.component_search_paths()` の contextvar で与え、`load_blueprint(path)` と CLI が「Blueprint の階層の `components/` → cwd の `components/`」を設定する。循環参照は読み込み中の名前のスタック（contextvar）で検出する。Validator は部品ファイルに対して部品用 Schema（Blueprint Schema から `minecraftVersion` / `origin` / `size` / `seed` を除いたもの）と意味検証を行い、`operations[3]<name>.…` のパスで報告する。
+
+### join_buildings（`operations/join_buildings.py`）
+
+既存building二棟の面・床高・階高・階数・開口と入口/階段の干渉を構築時に検証し、共有面の配置責務を一か所へ置く。BuildingOperationは`apply_without_face`で実共有面への全placementを抑止し、接続操作が共有セルをwall/先頭floor材/airで一度ずつ書く。ネスト深さは増やさず、外側Transformを通常どおり合成する。不変のJoinLayoutは両BuildingLayout、共有面、floor_y、開口AABBを公開し、外側変換は含まない。異階数は未対応。joinRoof=trueでは同条件の全幅妻面接触だけを受け付け、各buildingのroof生成を止め、共通のRoofOperationと外周妻壁だけを生成する。外周妻壁は既存roofの段形状を再利用して所有元wall材を保つ。入力契約は[OPERATIONS.md](OPERATIONS.md#join_buildings)。
 
 ### registry
 
@@ -341,7 +416,7 @@ Litematica 用の `.litematic`。ルート Compound は無名、gzip 圧縮。1 
 |---|---|
 | `MinecraftDataVersion` | `blockdata.data_version(minecraftVersion)` |
 | `Version` | `6` |
-| `Metadata` | `Name` / `Author`（省略時 `MCBlueprint`）/ `Description` / `RegionCount: 1` / `TotalVolume` / `TotalBlocks`（air 以外）/ `EnclosingSize` / `TimeCreated` / `TimeModified` |
+| `Metadata` | `Name` / `Author`（省略時 `mc-blueprint`）/ `Description` / `RegionCount: 1` / `TotalVolume` / `TotalBlocks`（air 以外）/ `EnclosingSize` / `TimeCreated` / `TimeModified` |
 | `Regions.Main.Position` | `bounds.min − origin` |
 | `Regions.Main.Size` | バウンディングボックスの各辺 |
 | `Regions.Main.BlockStatePalette` | `{Name, Properties}` の List。index 0 は必ず `minecraft:air` |
@@ -355,7 +430,7 @@ Litematica 用の `.litematic`。ルート Compound は無名、gzip 圧縮。1 
 
 テストでは書き出した `.schem` を `nbtlib.load` で読み戻し、`Width` / `Height` / `Length` / `Offset` / `Palette` / `BlockData` を検証する。手動確認では WorldEdit の `//schem load` → `//paste` を使う。
 
-## 9.5 Preview（`preview.py`, `data/colors.json`）
+## 9.5 Preview（`preview.py`）
 
 生成した `BlockVolume` を PNG に描画する。任意依存 `Pillow`（`pip install -e ".[preview]"`）が必要で、未導入なら `BlueprintError` で案内する。
 
@@ -363,36 +438,28 @@ Litematica 用の `.litematic`。ルート Compound は無名、gzip 圧縮。1 
 |---|---|
 | `top` | 平面図。各 (x, z) の最上段のブロック。高いほど明るい |
 | `north` / `south` / `east` / `west` | 立面図。その方向から見て最も手前のブロック |
-| `isometric` | 2:1 のピクセルアイソメトリック（南東上空から）。上面・+x 面・+z 面を塗り分け、3 面とも隠れる立方体は描かない。`scale` 6 以上では各面に輪郭線 |
+| `isometric` | 2:1 のピクセルアイソメトリック（南東上空から）。上面・+x 面・+z 面を塗り分ける。通常 stairs と slab は状態に応じた半ブロック形状、それ以外は立方体近似。隣接形状で覆われる面は描かず、`scale` 6 以上では輪郭線 |
 | 断面（`--layer Y` / `--layers A..B` / `--layers all`） | 高さ y の水平断面（`render_layer`）。その段のブロックを描き、1 つ下の段で覆われていないブロックを薄く重ねる。出力は `<stem>-y<NN>.png`（0 埋めで並び順を保つ） |
 
-- 色は `data/colors.json` のキーワード（ブロック ID の部分一致、最長一致）で決める近似。染料名で始まるブロック（`white_concrete` など）は染料の色、テラコッタとステンドグラスは色味を混ぜる。`air` は描かない。どのキーワードにも一致しないブロックは既定の灰色で描き、CLI が `WARNING` で ID を列挙する（`uncoloured_blocks()`）。
+- 色は Blueprint の Minecraft 版の blockdata を `load_block_data()` で取得し、面ごとの OKLab 50 パーセンタイルを sRGB に変換する。平面図・水平断面は top、立面図は side、等角図は上面に top、南面・東面に side を使う。状態による色の回転・変化は扱わず、blockdata の既定状態の向きを使う。
+- 着色は plains を既定とし、fixed はブロックIDの着色値を使う。`tintedOklab` の素材色と着色値をそれぞれ線形 sRGB に変換して乗算する。`untintedOklab` が併存するときは、面積比が提供されないため未着色層と等重みで合成する。`tint: none` または層別色がない面は `oklab` を未着色で使う。変換は [OKLab 作者の公開式](https://bottosson.github.io/posts/oklab/)と標準 sRGB 伝達関数を用い、依存は追加しない。
+- air・cave_air・void_air は描かない。要求面がなければ同ブロックの最初の既存面を使う。全方面がない水系は plains の water 着色値、それ以外は同版・同材質の各ブロックの面色を線形 sRGB 成分ごとに中央値集約して補完する。全方面欠損の非空気IDを `uncoloured_blocks()` が返し、CLI は補完方法を WARNING に表示する。透明ブロックや特殊描画の正確な外観・染色差は再現できない。
+- 全方面欠損は 1.21.11 / 26.1.2 で各200件、26.2 / 26.3 で各136件（各版とも空気3件、水系2件を含む）。空気を除く197 / 197 / 133 / 133件は着色値または材質中央値で描ける。要求面だけが欠ける場合の別面補完を含め、全版・全ブロックの色解決をテストする。
+- Python API の `Options.version` と `block_color(..., version=...)` は既定で 1.21.11。CLI は `--minecraft-version` の上書きも含めた入力版を渡す。未知のIDは灰色で隠さず BlueprintError。ローダーは版一覧取得と実際の情報取得で同じJSONキャッシュを共有する。
+- 形状対応は `minecraft:*_stairs` の `facing`（4 方位）・`half`（`bottom` / `top`）・`shape`（`straight` / `inner_left` / `inner_right` / `outer_left` / `outer_right`）と `minecraft:*_slab` の `type`（`bottom` / `top` / `double`）。省略時はそれぞれ `north` / `bottom` / `straight`、`bottom` を使う。隣接状態から stairs の角を再計算せず、入力の `shape` をそのまま描く。
+- アイソメトリックは半ブロック占有セルから露出面を求め、同じブロックの同一平面を結合して内部線を除く。未対応形状・不明な形状状態値は立方体近似。独自名前空間も形状判定単体では立方体だが、同梱 blockdata にないIDの色解決はエラーとなる。テクスチャ・光伝播・透過・任意モデルには対応せず、色と形状の精度は別である。対応範囲と固定 fixture の比較方法は [PREVIEW_SHAPES.md](PREVIEW_SHAPES.md)。
 - 陰影: 立面図は上面が露出するブロックの上辺に明るい線、隣が空いている（または奥にある）辺に暗い線。平面図と断面は右（+x）と手前（+z）の隣が低い・無い辺に暗い線。
 - `--grid N`: N ブロックごとの濃い罫線と、余白（14 px）に世界座標のラベル。Blueprint の `origin` を赤い × で示す（立面図は origin の列と高さ、isometric は上面の輪郭）。北・東の立面図は左右が反転しているので、ラベルの数値は減る向きに並ぶ。
+- `--from X Y Z --to X Y Z` / `Options.region` は元の Blueprint 座標で両端を含む矩形範囲を選ぶ。全生成後に元範囲との交差だけを描き、元座標を移動しない。範囲外の遮蔽・ghost を取り除いた切口で、画像寸法は同じ設定の全体図を超えない。選択 Y 外の layer、完全範囲外、可視ブロックのない選択はエラー。範囲画像は `<stem>-region-<view>.png` / `-region-y<NN>.png` とし、PNG 情報と `<stem>-region.json` に元入力参照・元範囲・要求/実描画範囲・view/layer を保存する。API・切口・比較方法の正本は [PREVIEW_REGIONS.md](PREVIEW_REGIONS.md)。
 - 出力は `preview/<stem>-<view>.png`（`--scale` は 1 ブロックあたりのピクセル数、既定 8）。`--layer` / `--layers` を指定し `--views` を省略すると断面だけを出力する。
 
 ## 10. ブロックデータ（`blockdata.py`, `data/`）
 
-- `data/blocks/<version>.json`:
-
-```json
-{
-  "minecraft:oak_stairs": {
-    "properties": {
-      "facing": ["north", "south", "west", "east"],
-      "half": ["top", "bottom"],
-      "shape": ["straight", "inner_left", "inner_right", "outer_left", "outer_right"],
-      "waterlogged": ["true", "false"]
-    },
-    "default": { "facing": "north", "half": "bottom", "shape": "straight", "waterlogged": "false" }
-  }
-}
-```
-
-- `data/versions.json`: `{ "1.21.11": { "dataVersion": <int> }, "26.3": { ... } }`
-- 生成は `scripts/generate_block_data.py` で Mojang 公式データジェネレータ（`java -DbundlerMainClass=net.minecraft.data.Main -jar server.jar --reports`）の `reports/blocks.json` と `server.jar` 内 `version.json` の `world_version` から行う。生成結果をコミットし、利用者には Java を要求しない。
-- API: `supported_versions() -> list[str]`, `load_block_data(version) -> dict`, `data_version(version) -> int`, `version_for_data_version(int) -> str | None`, `nearest_version(int) -> str`（DataVersion がちょうど一致しないファイルの読み込み先）。読み込みは `functools.cache` で 1 回だけ行う。
-- 同梱バージョンは `versions.json` の順（数値順）で並び、新しいバージョンは古いバージョンのブロックをすべて含むことをテストで保証する（[VERSIONS.md](VERSIONS.md)）。
+- `data/blockdata/blockdata-<version>.json` は mc-blueprint-blockdata の GitHub Release 資産をバイト列のまま同梱する。blockdata v1 の `blocks` にIDごとの `properties`・`default`、トップレベルに `minecraftVersion`・`dataVersion` を持つ。色・材質などの追加属性も含むが、ブロック検証は従来の情報だけを使う。
+- `data/lock.json` の `blockdata` に repository・version・commit・各ファイルの `sha256` を記録する。生成は提供元で行い、利用者に Java を要求しない。
+- スキーマの正本は提供元の `src/mcblockdata/blockdata.schema.json`。固定commitのコピーを `data/blockdata/blockdata.schema.json` に1部だけ置き、lockで固定する。テストでは既存の jsonschema を使い、スキーマ・出所・SHA-256をオフラインで検証する。
+- API: `supported_versions() -> list[str]`, `load_block_data(version) -> BlockData`, `data_version(version) -> int`, `version_for_data_version(int) -> str | None`, `nearest_version(int) -> str`（DataVersion がちょうど一致しないファイルの読み込み先）。`BlockInfo` は従来どおりID・許可プロパティ・既定値を返す。読み込みは `functools.cache` で 1 回だけ行う。
+- 版一覧はlockのファイル一覧と各JSONの `minecraftVersion`・`dataVersion` から導き、DataVersionの昇順にする。新しいバージョンが古いバージョンのブロックをすべて含むことをテストで保証する（[VERSIONS.md](VERSIONS.md)）。
 
 ## 11. CLI（`cli.py`）
 
@@ -401,9 +468,10 @@ mcblueprint validate <blueprint.json> [--strict] [--max-dimension N] [--minecraf
 mcblueprint build    <blueprint.json> [-o DIR|FILE] [--format schem|litematic] [--seed N] [--strict] [--max-dimension N] [--minecraft-version V]
 mcblueprint inspect  <blueprint.json> [--json] [--max-dimension N] [--minecraft-version V]
 mcblueprint stats    <blueprint.json> [--json] [--seed N] [--max-dimension N] [--minecraft-version V]
-mcblueprint preview  <blueprint.json> [-o DIR] [--views top,north,east,isometric] [--scale N] [--layer Y ...] [--layers A..B|all] [--grid N] [--seed N] [--minecraft-version V]
+mcblueprint preview  <blueprint.json> [-o DIR] [--views top,north,east,isometric] [--scale N] [--layer Y ...] [--layers A..B|all] [--grid N] [--from X Y Z --to X Y Z] [--seed N] [--minecraft-version V]
 mcblueprint import   <file.schem|.litematic> [-o FILE] [--name NAME] [--minecraft-version V] [--component] [--description TEXT]
 mcblueprint diff     <a.json> <b.json> [--json] [--max-dimension N]
+mcblueprint traverse <blueprint.json> (--building INDEX | --start X Y Z --end X Y Z) [--json]
 mcblueprint versions [--json]
 mcblueprint check    [PATH ...] [--strict] [--minecraft-version V]
 mcblueprint components [--json] [--minecraft-version V]
@@ -469,7 +537,7 @@ mcblueprint import <file.schem|.litematic> [-o FILE] [--name NAME] [--minecraft-
 1. `read_schematic()` が `.schem`（Sponge v1 / v2 / v3）または `.litematic`（単一リージョン）を読み、`BlockVolume`・貼り付けオフセット・`DataVersion` を得る。air は未設定として扱う。
 2. `greedy_boxes()` が同一ブロック状態のセルを x → z → y の順に貪欲にまとめ、直方体の列にする。
 3. `to_blueprint()` が `fill`（1 セルなら `set`）の Blueprint JSON を作る。座標は「ローカル座標 + オフセット」、`origin` は `[0, 0, 0]` なので、build すると元と同じ位置に貼り付く。プロパティはブロックデータのデフォルトと同じものを省いて短くする。
-4. `minecraftVersion` は `DataVersion` から `versions.json` を逆引きする。一致するものがなければ `blockdata.nearest_version()`（その DataVersion より新しくない最も近い同梱バージョン。どれより古ければ最も古いもの）を使い、その旨と `--minecraft-version` の案内を表示する。`DataVersion` 自体がないファイルは `--minecraft-version` を要求する。
+4. `minecraftVersion` は `DataVersion` から同梱blockdataの版一覧を逆引きする。一致するものがなければ `blockdata.nearest_version()`（その DataVersion より新しくない最も近い同梱バージョン。どれより古ければ最も古いもの）を使い、その旨と `--minecraft-version` の案内を表示する。`DataVersion` 自体がないファイルは `--minecraft-version` を要求する。
 5. 書き出し後に validate し、MOD ブロックなど未知の ID があれば表示して終了コード `1`（ファイルは書き出す）。
 
 出力は既定で `blueprints/<stem>.json`。高レベル Operation への復元（`wall` や `cylinder` として認識する）は行わない。
@@ -497,3 +565,24 @@ mcblueprint diff <a.json> <b.json> [--json] [--max-dimension N]
 - Exporter: `nbtlib` での読み戻し。128 種以上の Palette で varint が 2 byte になるケース。
 - examples: すべて validate / build が通ること。
 - Skill: `.agents/skills/` と `.claude/skills/` の内容が同一であること。
+
+## 明示通行検査（`traversal.py`）
+
+`traverse` は最終生成volumeと明示したbuilding/足元座標を対象にする。通常validateの成功条件は変更しない。限定移動モデル、既知形状と未対応形状、CLI/APIの契約は [TRAVERSAL.md](TRAVERSAL.md) を正とする。
+## BuildSpecの実行パイプライン（pipeline.py）
+
+`pipeline.make` はResolve→Site/Massing/Detail→Materialize→Generate/Weather→Critic→Exportを
+接続する。計画APIは三段を一度に実行し、Generateは一度だけ領域イテレータを消費する。
+Weatherの必要haloを渡し、更新したcoreを既存 `RegionSpool` に保存する。
+支持検査は小さいcoreだけを列挙し、隣接参照と全階の経路探索にはspoolの行キャッシュを使う。
+全体BlockVolumeは作らず、探索の境界・メモリを制限する。
+makeとemit Blueprintのbuildは、検査済みの完成spoolの行とpaletteを既存の
+`export_rows`へ直接渡す。出力用の小volume復元や二つ目のblock spoolは作らず、
+既存の原子的完成ファイル置換を再利用する。
+
+段階JSONとhash付きsidecarは入力・合成設定・engine・データlockと結び付ける。
+旧cacheの互換処理は持たない。emitしたBlueprintの `metadata.generation` は座標依存混色と
+Weatherの設定を保持し、CLIのbuildだけがこのmetadataを見て領域経路へ分岐する。
+旧Blueprintの共有Random経路は維持する。run記録・診断・CLI契約は
+[BUILDSPEC.md](BUILDSPEC.md#make-と最小評価) を参照。
+scene・サーバー・3D表示はFの責務で、makeは表示未実行を明示する。

@@ -2,6 +2,10 @@
 
 正本は `docs/FORMAT.md`。ここでは書くのに必要な要点だけをまとめる。
 
+BuildSpec の閉じた特徴語彙と planner 対応範囲は `docs/BUILDSPEC.md`、
+敷地規則は `docs/PATTERNS.md`、内部階層 v2 と安定IDは `docs/INTERNAL_PLANNING.md` を参照する。
+外部の BuildSpec・scene・edits は v1 を維持する。旧 checkpoint は再生成する。
+
 ## 骨格
 
 ```json
@@ -36,6 +40,9 @@
 | `origin` | | 貼り付け基準点（`//paste` でプレイヤー位置に来る Blueprint 座標）。既定 `[0,0,0]` |
 | `size` | | 最大サイズ `[幅X, 高さY, 奥行きZ]`。超えると検証エラー。位置は問わない |
 | `palettes` | | 名前 → `{block, weight}` の配列。`weight` 既定 1 |
+| `terrain` | | 元地形の `source`、施工矩形 `region`、任意の保護矩形配列 `protected`。makeの領域施工にも対応。座標・保存・再生成と入力hashの契約は `docs/TERRAIN.md` |
+| `foundation` | | terrain必須。同Yの `from` / `to` で敷地と床Yを明示し、探索帯・切土/盛土/支持深さ上限内で造成する。`docs/FOUNDATION.md` を参照 |
+| `surfacePath` | | terrain必須。XZ経由点と入口足元から全幅の地表道路を計画する。入力・制限は `docs/SURFACE_PATH.md` |
 | `description` / `author` / `metadata` | | 任意。`metadata` は自由なオブジェクト |
 
 上記以外のキー、Operation に定義されていないキーはすべてエラーになる。
@@ -88,3 +95,7 @@ WARNING [3, 5, 2] minecraft:lantern[hanging=true]
 ```
 
 座標は Blueprint 座標、`found` は支持先にあったブロック。警告も 0 件にしてから build する。
+
+## 完成後の領域分割出力
+
+`mcblueprint build blueprints/<name>.json --region-size X Y Z [-o 新規ディレクトリ]` は全生成後の volume を非重複矩形へ分割する。`--format schem|litematic` で形式を選び、各領域の air も含めて出力する。共通 origin・offset・範囲・入力/成果 SHA-256 を含む `manifest.json` の契約と手動配置手順は `docs/REGION_EXPORT.md`、出力Schema正本は `src/mcblueprint/schema/region-manifest.schema.json`（コピーは `schema/`）を参照する。生成メモリ削減や部分再生成は行わない。

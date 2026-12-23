@@ -1,0 +1,422 @@
+{
+  "schemaVersion": 1,
+  "recordType": "baseline",
+  "recordedAt": "2026-10-19T16:53:33.5478272Z",
+  "sourceCommit": "6ece64ae40b5b2e3b23e0b566135eb0d7c8d5774",
+  "environment": {
+    "python": "3.14.4",
+    "minecraftVersion": "1.21.11",
+    "operatingSystem": "Windows-11-10.0.26200-SP0",
+    "packageSource": "src/ from this worktree",
+    "mcblueprintVersion": "0.1.0",
+    "minecraftEdition": "Java Edition",
+    "inGameComparison": "not-performed",
+    "dependencies": {
+      "Pillow": "12.3.0"
+    }
+  },
+  "runs": [
+    {
+      "caseId": "single-house",
+      "caseDefinition": {
+        "path": "evaluation/cases/fixed-cases.json",
+        "sha256": "8636cafff3ab5c5d16cfa03d14e7ab0463b2d019da20660db6091dd9f8cdc952"
+      },
+      "status": "success",
+      "attemptKind": "existing-example-control",
+      "input": {
+        "path": "examples/house.json",
+        "sha256": "2c618fd8dc82826b3ee891b26f1c7661da62995014ec3aa9dbe75a445f336899"
+      },
+      "output": {
+        "format": "schem",
+        "path": "evaluation/artifacts/baseline/single-house.schem",
+        "sha256": "b0c711cfea6b1576d4fb4abf7c0c69bc181c158bff62dc89086c3780814159e6",
+        "bounds": "X -1..11, Y 0..11, Z -1..9",
+        "blocks": 471
+      },
+      "execution": {
+        "validate": "success",
+        "build": "success",
+        "seed": 7,
+        "model": null,
+        "effort": null,
+        "fixedViews": [
+          "isometric",
+          "north",
+          "east",
+          "top"
+        ],
+        "viewArtifacts": [
+          {
+            "view": "east",
+            "sha256": "9b3301a236fece3dd020670b44f8d87c94b00b126995245eb6056193c745f766",
+            "path": "evaluation/artifacts/baseline/single-house/house-east.png"
+          },
+          {
+            "view": "isometric",
+            "sha256": "e4d4084c9fdfd161d53abc09913f6016e51e9a997bf6e96713903491977595d2",
+            "path": "evaluation/artifacts/baseline/single-house/house-isometric.png"
+          },
+          {
+            "view": "north",
+            "sha256": "6596fe9957a2ce09c44856e64eae2e4eca6d80f4dbe5967fcd7b78d764120656",
+            "path": "evaluation/artifacts/baseline/single-house/house-north.png"
+          },
+          {
+            "view": "top",
+            "sha256": "ce6f523c7ccfb3603574dd111c19738a1991450a9096a4c18df7f5fee4fbef3d",
+            "path": "evaluation/artifacts/baseline/single-house/house-top.png"
+          }
+        ],
+        "corrections": [],
+        "commands": [
+          "validate examples/house.json",
+          "build examples/house.json -o evaluation/artifacts/baseline/single-house.schem",
+          "preview examples/house.json --views isometric,north,east,top -o evaluation/artifacts/baseline/single-house"
+        ],
+        "modelStatus": "not-applicable",
+        "modelReason": "既存作例の統制実行。モデル生成を行っていない"
+      },
+      "scores": {
+        "interior": {
+          "status": "not-evaluated",
+          "general": null,
+          "reason": "人間の評価未実施",
+          "experienced": null
+        },
+        "appearance": {
+          "status": "not-evaluated",
+          "general": null,
+          "reason": "人間の評価未実施",
+          "experienced": null
+        }
+      },
+      "notes": "既存作例のvalidate/build確認。モデル出力ではなく、人間採点とMinecraft実機比較は未実施。",
+      "requirementResults": [
+        {
+          "experienced": null,
+          "requirement": "外から入口を識別でき、内部へ通り抜けられる",
+          "reason": "人間評価・実機確認は未実施",
+          "status": "unknown",
+          "general": null
+        },
+        {
+          "experienced": null,
+          "requirement": "内部に床があり、主要な部屋を外壁で囲む",
+          "reason": "人間評価・実機確認は未実施",
+          "status": "unknown",
+          "general": null
+        },
+        {
+          "experienced": null,
+          "requirement": "屋根が主要な居住空間を覆う",
+          "reason": "人間評価・実機確認は未実施",
+          "status": "unknown",
+          "general": null
+        }
+      ],
+      "missingViews": []
+    },
+    {
+      "caseId": "standalone-tower",
+      "caseDefinition": {
+        "path": "evaluation/cases/fixed-cases.json",
+        "sha256": "8636cafff3ab5c5d16cfa03d14e7ab0463b2d019da20660db6091dd9f8cdc952"
+      },
+      "status": "success",
+      "attemptKind": "existing-example-control",
+      "input": {
+        "path": "examples/tower.json",
+        "sha256": "f3096af1c84736fea8c7e2eb3c8b4da57d7663cf25746082682117200b8af098"
+      },
+      "output": {
+        "format": "schem",
+        "path": "evaluation/artifacts/baseline/standalone-tower.schem",
+        "sha256": "a6f37357ade9470e3ed909eabceeafff6910fd01ad7091f19bec277118fd3b30",
+        "bounds": "X -7..7, Y 0..30, Z -7..7",
+        "blocks": 3503
+      },
+      "execution": {
+        "validate": "success",
+        "build": "success",
+        "seed": 42,
+        "model": null,
+        "effort": null,
+        "fixedViews": [
+          "isometric",
+          "north",
+          "east",
+          "top",
+          "interior-floor-1",
+          "interior-floor-mid"
+        ],
+        "viewArtifacts": [
+          {
+            "view": "east",
+            "sha256": "ba552d716b05e7ee8d19ced4bf5353bb3c85ffca835df461cf8218b7cf211c02",
+            "path": "evaluation/artifacts/baseline/standalone-tower/tower-east.png"
+          },
+          {
+            "view": "isometric",
+            "sha256": "70959aada864e94d6121aa8614b90784d9413bf4447c377fdf01ad762c426077",
+            "path": "evaluation/artifacts/baseline/standalone-tower/tower-isometric.png"
+          },
+          {
+            "view": "north",
+            "sha256": "0331282a84f28a79f155a8ed39f20119390222d0eb3f789813d9f39a758b4d76",
+            "path": "evaluation/artifacts/baseline/standalone-tower/tower-north.png"
+          },
+          {
+            "view": "top",
+            "sha256": "2ffd3e031dd32abfe4c1a4527d69311e63538557a160d6db5074616bfcf46f44",
+            "path": "evaluation/artifacts/baseline/standalone-tower/tower-top.png"
+          },
+          {
+            "path": "evaluation/artifacts/baseline/standalone-tower-sections/tower-y00.png",
+            "view": "interior-floor-1",
+            "sha256": "4ed157cab1421a4ef64fa777090a9dc72164d8dcfd8b4b8044e09a17a6fc8a46",
+            "method": "CLI horizontal section at y=0"
+          },
+          {
+            "path": "evaluation/artifacts/baseline/standalone-tower-sections/tower-y10.png",
+            "view": "interior-floor-mid",
+            "sha256": "dbfb6869d73bd54f9f06042aeaeabdbdb2302030845c179ee420a1716808a841",
+            "method": "CLI horizontal section at y=10"
+          }
+        ],
+        "corrections": [],
+        "commands": [
+          "validate examples/tower.json",
+          "build examples/tower.json -o evaluation/artifacts/baseline/standalone-tower.schem",
+          "preview examples/tower.json --views isometric,north,east,top -o evaluation/artifacts/baseline/standalone-tower",
+          "preview examples/tower.json --layer 0 --layer 10 -o evaluation/artifacts/baseline/standalone-tower-sections"
+        ],
+        "modelStatus": "not-applicable",
+        "modelReason": "既存作例の統制実行。モデル生成を行っていない"
+      },
+      "scores": {
+        "interior": {
+          "status": "not-evaluated",
+          "general": null,
+          "reason": "人間の評価未実施",
+          "experienced": null
+        },
+        "appearance": {
+          "status": "not-evaluated",
+          "general": null,
+          "reason": "人間の評価未実施",
+          "experienced": null
+        }
+      },
+      "notes": "既存作例のvalidate/build確認。モデル出力ではなく、人間採点とMinecraft実機比較は未実施。",
+      "requirementResults": [
+        {
+          "experienced": null,
+          "requirement": "地上階から上部まで連続する移動経路がある",
+          "reason": "人間評価・実機確認は未実施",
+          "status": "unknown",
+          "general": null
+        },
+        {
+          "experienced": null,
+          "requirement": "各階に利用可能な床面がある",
+          "reason": "人間評価・実機確認は未実施",
+          "status": "unknown",
+          "general": null
+        },
+        {
+          "experienced": null,
+          "requirement": "開口部が外壁を貫通し、内部から外を見られる",
+          "reason": "人間評価・実機確認は未実施",
+          "status": "unknown",
+          "general": null
+        }
+      ],
+      "missingViews": []
+    },
+    {
+      "caseId": "slope-settlement",
+      "caseDefinition": {
+        "path": "evaluation/cases/fixed-cases.json",
+        "sha256": "8636cafff3ab5c5d16cfa03d14e7ab0463b2d019da20660db6091dd9f8cdc952"
+      },
+      "status": "unhandled",
+      "attemptKind": "capability-audit",
+      "input": {
+        "path": "examples/village_path.json",
+        "sha256": "c933225529e92d64a8d51c5356d9ff2652da887a8466239909a52faa5e7a3318"
+      },
+      "output": null,
+      "execution": {
+        "validate": "not-run",
+        "build": "not-run",
+        "seed": 8,
+        "model": null,
+        "effort": null,
+        "fixedViews": [
+          "isometric",
+          "north",
+          "east",
+          "top",
+          "slope-section"
+        ],
+        "viewArtifacts": [],
+        "corrections": [],
+        "modelStatus": "not-applicable",
+        "modelReason": "既存作例の統制実行。モデル生成を行っていない"
+      },
+      "scores": {
+        "interior": {
+          "status": "not-evaluated",
+          "general": null,
+          "reason": "人間の評価未実施",
+          "experienced": null
+        },
+        "appearance": {
+          "status": "not-evaluated",
+          "general": null,
+          "reason": "人間の評価未実施",
+          "experienced": null
+        }
+      },
+      "notes": "参照作例は斜面道路のみで建物配置の完成条件を満たす記録がない。未試行として未対応を記録。",
+      "requirementResults": [
+        {
+          "experienced": null,
+          "requirement": "建物の床と入口が周囲の地形に接続する",
+          "reason": "人間評価・実機確認は未実施",
+          "status": "unknown",
+          "general": null
+        },
+        {
+          "experienced": null,
+          "requirement": "入口まで連続した歩行経路がある",
+          "reason": "人間評価・実機確認は未実施",
+          "status": "unknown",
+          "general": null
+        },
+        {
+          "experienced": null,
+          "requirement": "斜面区間に階段または段差を解決する構造がある",
+          "reason": "人間評価・実機確認は未実施",
+          "status": "unknown",
+          "general": null
+        },
+        {
+          "experienced": null,
+          "requirement": "建物と高低差の関係を外観・平面・内部から確認できる",
+          "reason": "人間評価・実機確認は未実施",
+          "status": "unknown",
+          "general": null
+        }
+      ],
+      "missingViews": [
+        "isometric",
+        "north",
+        "east",
+        "top",
+        "slope-section"
+      ]
+    },
+    {
+      "caseId": "connected-pair",
+      "caseDefinition": {
+        "path": "evaluation/cases/fixed-cases.json",
+        "sha256": "8636cafff3ab5c5d16cfa03d14e7ab0463b2d019da20660db6091dd9f8cdc952"
+      },
+      "status": "unhandled",
+      "attemptKind": "capability-audit",
+      "input": null,
+      "output": null,
+      "execution": {
+        "validate": "not-run",
+        "build": "not-run",
+        "seed": null,
+        "model": null,
+        "effort": null,
+        "fixedViews": [
+          "isometric",
+          "north",
+          "east",
+          "top",
+          "shared-wall-interior"
+        ],
+        "viewArtifacts": [],
+        "corrections": [],
+        "modelStatus": "not-applicable",
+        "modelReason": "既存作例の統制実行。モデル生成を行っていない",
+        "seedStatus": "not-run",
+        "seedReason": "実行していない"
+      },
+      "scores": {
+        "interior": {
+          "status": "not-evaluated",
+          "general": null,
+          "reason": "人間の評価未実施",
+          "experienced": null
+        },
+        "appearance": {
+          "status": "not-evaluated",
+          "general": null,
+          "reason": "人間の評価未実施",
+          "experienced": null
+        }
+      },
+      "notes": "固定課題のみ用意し、実行記録なし。未試行として未対応を記録。",
+      "requirementResults": [
+        {
+          "reason": "未試行。課題を実行していない",
+          "status": "unknown",
+          "experienced": null,
+          "requirement": "二棟の用途または規模が異なり、外から各棟を識別できる",
+          "general": null
+        },
+        {
+          "reason": "未試行。課題を実行していない",
+          "status": "unknown",
+          "experienced": null,
+          "requirement": "両棟が一つの共有壁を持ち、その壁の開口を通じて内部を行き来できる",
+          "general": null
+        },
+        {
+          "reason": "未試行。課題を実行していない",
+          "status": "unknown",
+          "experienced": null,
+          "requirement": "両棟の屋根が同じ勾配・材料の連続した切妻屋根を形成する",
+          "general": null
+        },
+        {
+          "reason": "未試行。課題を実行していない",
+          "status": "unknown",
+          "experienced": null,
+          "requirement": "内部の床が共有壁の開口を通じて連続する",
+          "general": null
+        }
+      ],
+      "missingViews": [
+        "isometric",
+        "north",
+        "east",
+        "top",
+        "shared-wall-interior"
+      ]
+    }
+  ],
+  "controls": [
+    {
+      "id": "unknown-operation-rejection",
+      "status": "failure",
+      "input": {
+        "kind": "synthetic-negative-control",
+        "sha256": "5238e2ca1fcaef9720648f140cfe6521a4eddcc690e700c3fa95889976623a10"
+      },
+      "execution": {
+        "validate": "failure",
+        "build": "not-run",
+        "error": "1 error found; exit code 1"
+      },
+      "purpose": "不正なBlueprintを拒否する検証系の負例。建築品質の失敗例とは区別する。"
+    }
+  ]
+}
