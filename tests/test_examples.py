@@ -109,7 +109,7 @@ def test_minecraft_version_override_changes_data_version(
 def test_versions_command(capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["versions"]) == EXIT_OK
     out = capsys.readouterr().out
-    assert "1.21.11" in out and "26.3" in out and "DataVersion" in out
+    assert "1.21.11" in out and "26.3" in out and "26.4.1" in out and "DataVersion" in out
     assert main(["versions", "--json"]) == EXIT_OK
     rows = json.loads(capsys.readouterr().out)["versions"]
     assert [row["version"] for row in rows] == blockdata.supported_versions()

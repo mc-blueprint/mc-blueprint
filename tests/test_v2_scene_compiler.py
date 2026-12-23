@@ -868,3 +868,29 @@ def test_span_layout_error_diagnostics_and_y_z_axes() -> None:
     assert vol.get(Vec3(4, 0, 0)) == BlockState.of("stone")
     assert vol.get(Vec3(4, 0, 2)) == BlockState.of("oak_planks")
     assert vol.get(Vec3(4, 0, 3)) == BlockState.of("stone")
+
+
+def test_default_minecraft_version_is_26_4_1_and_explicit_versions_work() -> None:
+    """minecraftVersion 省略時は 26.4.1 が既定となり、既存 4 版の明示指定も動作する。"""
+    doc_default: dict[str, Any] = {
+        "formatVersion": 2,
+        "nodes": [
+            {
+                "type": "set",
+                "nodeId": "p1",
+                "position": [0, 0, 0],
+                "block": "minecraft:calcite_pillar",
+            }
+        ],
+    }
+    parsed = parse_scene(doc_default)
+    assert parsed.minecraft_version == "26.4.1"
+    compiled, vol = compile_to_block_volume(doc_default)
+    assert compiled.scene.minecraft_version == "26.4.1"
+    assert vol.get(Vec3(0, 0, 0)) == BlockState.of("calcite_pillar")
+
+    # 既存 26.3 を明示指定した場合は 26.4.1 専用ブロックが拒否される
+    doc_26_3 = {**doc_default, "minecraftVersion": "26.3"}
+    with pytest.raises(SceneValidationError) as exc:
+        compile_scene(doc_26_3)
+    assert any(d.code == "INVALID_BLOCK_STATE" for d in exc.value.diagnostics)

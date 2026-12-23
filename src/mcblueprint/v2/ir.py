@@ -16,6 +16,7 @@ from mcblueprint.v2.surface_layer import SurfacePlacementMode
 from mcblueprint.v2.terrain_decl import TERRAIN_KINDS, default_noise_from_mapping
 
 SUPPORTED_FORMAT_VERSION = 2
+DEFAULT_MINECRAFT_VERSION = "26.4.1"
 DEFAULT_MAX_SCENE_SIZE = Vec3(256, 128, 256)
 MAX_EXPANDED_OPS = 200_000
 MAX_NESTING_DEPTH = 16
@@ -1916,7 +1917,7 @@ class _Parser:
                 ),
             )
 
-        mc_ver = data.get("minecraftVersion")
+        mc_ver = data.get("minecraftVersion", DEFAULT_MINECRAFT_VERSION)
         if not isinstance(mc_ver, str) or not blockdata.is_supported(mc_ver):
             self.add_error(
                 "UNSUPPORTED_MINECRAFT_VERSION",
@@ -1924,7 +1925,7 @@ class _Parser:
                 f"未対応の minecraftVersion です: {mc_ver!r}",
                 details={"supportedVersions": blockdata.supported_versions()},
             )
-            mc_ver = blockdata.supported_versions()[0]
+            mc_ver = DEFAULT_MINECRAFT_VERSION
 
         size: Vec3 | None = None
         if "size" in data and data["size"] is not None:

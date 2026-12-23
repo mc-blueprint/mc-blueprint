@@ -120,15 +120,18 @@ def test_blockdata_lock_matches_bundled_files() -> None:
 
 
 @pytest.mark.parametrize(
-    ("version", "blocks", "states"),
+    ("version", "blocks", "states", "expected_commit"),
     [
-        ("1.21.11", 1166, 29671),
-        ("26.1.2", 1168, 29873),
-        ("26.2", 1196, 32366),
-        ("26.3", 1286, 35723),
+        ("1.21.11", 1166, 29671, None),
+        ("26.1.2", 1168, 29873, None),
+        ("26.2", 1196, 32366, None),
+        ("26.3", 1286, 35723, None),
+        ("26.4.1", 1311, 37840, "a1ca21cd34ff206e37a63be0bdc7d4c2aca7e432"),
     ],
 )
-def test_blockdata_v1_contract(version: str, blocks: int, states: int) -> None:
+def test_blockdata_v1_contract(
+    version: str, blocks: int, states: int, expected_commit: str | None
+) -> None:
     schema = json.loads((BLOCKDATA_DIR / "blockdata.schema.json").read_text(encoding="utf-8"))
     raw = json.loads((BLOCKDATA_DIR / f"blockdata-{version}.json").read_text(encoding="utf-8"))
     Draft202012Validator(schema).validate(raw)
@@ -138,7 +141,7 @@ def test_blockdata_v1_contract(version: str, blocks: int, states: int) -> None:
     assert raw["generator"] == {
         "repository": "mc-blueprint/mc-blueprint-blockdata",
         "version": lock["version"],
-        "commit": lock["commit"],
+        "commit": expected_commit or lock["commit"],
     }
     assert len(raw["blocks"]) == blocks
     assert sum(
@@ -175,6 +178,7 @@ def test_newer_versions_keep_the_older_blocks() -> None:
 def test_version_for_data_version_and_nearest() -> None:
     assert blockdata.version_for_data_version(4671) == "1.21.11"
     assert blockdata.version_for_data_version(5023) == "26.3"
+    assert blockdata.version_for_data_version(5141) == "26.4.1"
     assert blockdata.version_for_data_version(4700) is None
     assert blockdata.nearest_version(4700) == "1.21.11"
     assert blockdata.nearest_version(4790) == "26.1.2"
@@ -188,3 +192,18 @@ def test_26_3_additions() -> None:
     assert "minecraft:red_wool_stairs" in data
     assert "minecraft:cinnabar_bricks" in data  # since 26.2
     assert "minecraft:poplar_planks" not in blockdata.load_block_data("1.21.11")
+
+
+def test_26_4_1_additions() -> None:
+    data = blockdata.load_block_data("26.4.1")
+    assert blockdata.data_version("26.4.1") == 5141
+    assert "minecraft:calcite_pillar" in data
+    assert "minecraft:packed_ice_bricks" in data
+    assert "minecraft:snow_bricks" in data
+    assert "minecraft:icicle" in data
+    assert "minecraft:poplar_planks" in data  # since 26.3
+    assert "minecraft:calcite_pillar" not in blockdata.load_block_data("26.3")
+    jukebox = data.get("minecraft:jukebox")
+    assert jukebox is not None
+    assert jukebox.properties["playlist_mode"] == ("true", "false")
+    assert jukebox.default["playlist_mode"] == "false"

@@ -19,6 +19,7 @@ from mcblueprint.terrain_field import RELIEF, plan_terrain
 from mcblueprint.volume import BlockVolume, CellAttributes, RegionVolume
 
 TERRAIN_KINDS = frozenset(RELIEF.keys())
+DEFAULT_MINECRAFT_VERSION = "26.4.1"
 _MAX_CACHE_ENTRIES = 32
 _PLAN_CACHE: OrderedDict[tuple[str, str], TerrainDensity] = OrderedDict()
 
@@ -76,7 +77,9 @@ class TerrainDeclSpec:
         return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
-def resolve_terrain_density(spec: TerrainDeclSpec, minecraft_version: str) -> TerrainDensity:
+def resolve_terrain_density(
+    spec: TerrainDeclSpec, minecraft_version: str = DEFAULT_MINECRAFT_VERSION
+) -> TerrainDensity:
     """簡潔地形宣言から TerrainDensity を決定論的に導出し、(hash, version) でキャッシュする。"""
     cache_key = (spec.digest(), minecraft_version)
     cached = _PLAN_CACHE.get(cache_key)
@@ -116,7 +119,7 @@ def terrain_cache_size() -> int:
 def apply_terrain_density(
     *,
     plan: TerrainDensity,
-    minecraft_version: str,
+    minecraft_version: str = DEFAULT_MINECRAFT_VERSION,
     volume: BlockVolume | RegionVolume,
     transform: Transform,
     attributes: CellAttributes,

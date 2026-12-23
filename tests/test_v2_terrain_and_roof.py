@@ -624,3 +624,39 @@ def test_determinism_and_region_volume_equivalence(region_size: Vec3) -> None:
     # BlockVolume と RegionVolume の 1 セル単位同値性
     assert bv1_blocks == rv_blocks
     assert bv1_attrs == rv_attrs
+
+
+def test_terrain_decl_default_minecraft_version_is_26_4_1() -> None:
+    """terrain_decl API の既定 Minecraft 版が 26.4.1 である。"""
+    from mcblueprint.model.vec import AABB
+    from mcblueprint.v2.terrain_decl import (
+        DEFAULT_MINECRAFT_VERSION,
+        TerrainDeclSpec,
+        resolve_terrain_density,
+    )
+
+    assert DEFAULT_MINECRAFT_VERSION == "26.4.1"
+    spec = TerrainDeclSpec(
+        bounds=AABB(Vec3(0, 0, 0), Vec3(7, 7, 7)),
+        kind="flat",
+        seed=1,
+        amplitude=0.0,
+        roughness=0.5,
+        erosion=0.0,
+        caves=0.0,
+        water_level=0,
+        vegetation=0.0,
+        noise_scale=64.0,
+        noise_octaves=5,
+        noise_persistence=0.5,
+        overhangs=False,
+        arches=False,
+        main_cave=False,
+        entrances=1,
+        clearance=0,
+    )
+    clear_terrain_cache()
+    plan_default = resolve_terrain_density(spec)
+    plan_explicit = resolve_terrain_density(spec, "26.4.1")
+    assert plan_default is plan_explicit
+    assert terrain_cache_size() == 1
