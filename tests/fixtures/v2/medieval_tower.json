@@ -1,0 +1,112 @@
+{
+  "formatVersion": 2,
+  "minecraftVersion": "1.21.11",
+  "seed": 11,
+  "size": [25, 32, 25],
+  "palette": {
+    "stone": "minecraft:stone_bricks",
+    "trim": "minecraft:chiseled_stone_bricks",
+    "floor": "minecraft:spruce_planks",
+    "window": "minecraft:glass_pane",
+    "door_lower": "minecraft:spruce_door[facing=south,half=lower,hinge=left,open=false]",
+    "door_upper": "minecraft:spruce_door[facing=south,half=upper,hinge=left,open=false]",
+    "roof_full": "minecraft:bricks",
+    "roof_stairs": "minecraft:brick_stairs",
+    "roof_slab": "minecraft:brick_slab",
+    "roof_ridge": "minecraft:dark_oak_fence",
+    "flag": "minecraft:red_wool"
+  },
+  "nodes": [
+    {
+      "type": "fill",
+      "nodeId": "tower_plinth",
+      "from": [7, 0, 7],
+      "to": [17, 1, 17],
+      "palette": "stone"
+    },
+    {
+      "type": "radial_place",
+      "nodeId": "tower_wall",
+      "center": [12, 2, 12],
+      "radius": 6,
+      "count": 48,
+      "facingMode": "none",
+      "children": [
+        {"type": "fill", "from": [0, 0, 0], "to": [0, 17, 0], "palette": "stone"}
+      ]
+    },
+    {
+      "type": "fill",
+      "nodeId": "tower_floor_upper",
+      "from": [8, 10, 8],
+      "to": [16, 10, 16],
+      "palette": "floor"
+    },
+    {
+      "type": "group",
+      "nodeId": "tower_door",
+      "origin": [12, 2, 6],
+      "stage": "detail_opening",
+      "children": [
+        {"type": "set", "position": [0, 0, 0], "palette": "door_lower"},
+        {"type": "set", "position": [0, 1, 0], "palette": "door_upper"}
+      ]
+    },
+    {
+      "type": "span_layout",
+      "nodeId": "tower_windows",
+      "origin": [12, 6, 6],
+      "axis": "y",
+      "totalLength": 11,
+      "bayWidth": 3,
+      "separatorWidth": 1,
+      "remainderPolicy": "reject",
+      "stage": "detail_opening",
+      "bay": [
+        {"type": "fill", "from": [0, 0, 0], "to": [0, 1, 0], "palette": "window"}
+      ],
+      "slotOverrides": {
+        "last": [
+          {"type": "fill", "from": [0, 0, 0], "to": [0, 2, 0], "palette": "window"}
+        ]
+      }
+    },
+    {
+      "type": "radial_place",
+      "nodeId": "tower_parapet",
+      "center": [12, 20, 12],
+      "radius": 7,
+      "count": 56,
+      "facingMode": "none",
+      "children": [
+        {"type": "fill", "from": [0, 0, 0], "to": [0, 1, 0], "palette": "trim"}
+      ]
+    },
+    {
+      "type": "tapered_roof",
+      "nodeId": "tower_cone_roof",
+      "footprint": "circle",
+      "style": "cone",
+      "origin": [12, 22, 12],
+      "radius": 6,
+      "overhang": 1,
+      "height": 7,
+      "materials": {
+        "full": {"palette": "roof_full"},
+        "stairs": {"palette": "roof_stairs"},
+        "slab": {"palette": "roof_slab"},
+        "ridge": {"palette": "roof_ridge"}
+      }
+    },
+    {
+      "type": "group",
+      "nodeId": "tower_flag",
+      "origin": [12, 29, 12],
+      "stage": "detail_opening",
+      "children": [
+        {"type": "fill", "from": [0, 0, 0], "to": [0, 2, 0], "palette": "roof_ridge"},
+        {"type": "fill", "from": [1, 1, 0], "to": [3, 2, 0], "palette": "flag"}
+      ]
+    }
+  ]
+}
