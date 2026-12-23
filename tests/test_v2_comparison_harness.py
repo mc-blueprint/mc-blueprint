@@ -1,0 +1,533 @@
+"""v2 同一親モデル 3 経路比較評価ハーネスの単体・統合テスト（外部 API 呼出し 0 回）。"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from mcblueprint.errors import BlueprintError
+from mcblueprint.evaluation import (
+    DEFAULT_BENCHMARK_POLICY,
+    DEFAULT_BENCHMARK_VERSION,
+    REPRESENTATIVE_CASES,
+    ApiCallBlockedError,
+    ApiCallGuard,
+    ApiCallLimitError,
+    EfficiencyMetrics,
+    PathEvaluationResult,
+    VisualEvaluation,
+    build_comparison_report,
+    dump_cases_document,
+    evaluate_acceptance,
+    evaluate_v1_direct_json,
+    evaluate_v1_make_spec,
+    evaluate_v2_mcp_scene,
+    evaluate_volume,
+    get_representative_case,
+    load_cases_file,
+    measure_physics,
+    measure_repetition,
+    measure_worldview,
+    render_comparison_report_markdown,
+    run_guarded_comparison,
+    write_comparison_report_json,
+    write_comparison_report_markdown,
+)
+from mcblueprint.evaluation.v2_comparison import main as cli_main
+from mcblueprint.model.block import BlockState
+from mcblueprint.model.vec import Vec3
+from mcblueprint.volume import BlockVolume
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+V2_FIXTURES_DIR = REPO_ROOT / "tests" / "fixtures" / "v2"
+CASES_JSON_PATH = REPO_ROOT / "evaluation" / "cases" / "v2-comparison-cases.json"
+
+
+def _load_v2_fixture(case_id: str) -> dict[str, Any]:
+    path = V2_FIXTURES_DIR / f"{case_id}.json"
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _minimal_direct_blueprint(
+    *,
+    minecraft_version: str = DEFAULT_BENCHMARK_VERSION,
+    include_fantasy: bool = False,
+    include_floating_carpet: bool = False,
+    asymmetric: bool = False,
+) -> dict[str, Any]:
+    ops: list[dict[str, Any]] = [
+        {"type": "fill", "from": [0, 0, 0], "to": [6, 0, 6], "block": "minecraft:stone_bricks"},
+        {"type": "fill", "from": [0, 1, 0], "to": [0, 3, 6], "block": "minecraft:white_terracotta"},
+        {"type": "fill", "from": [6, 1, 0], "to": [6, 3, 6], "block": "minecraft:white_terracotta"},
+    ]
+    if include_fantasy:
+        ops.append({"type": "set", "position": [2, 1, 2], "block": "minecraft:netherrack"})
+        ops.append({"type": "set", "position": [3, 1, 2], "block": "minecraft:end_stone"})
+    if include_floating_carpet:
+        ops.append({"type": "set", "position": [3, 3, 3], "block": "minecraft:white_carpet"})
+    if asymmetric:
+        ops.append({"type": "set", "position": [1, 2, 1], "block": "minecraft:dark_oak_log"})
+    return {
+        "formatVersion": 1,
+        "minecraftVersion": minecraft_version,
+        "name": "mock-direct-json",
+        "operations": ops,
+    }
+
+
+def _minimal_buildspec(minecraft_version: str = DEFAULT_BENCHMARK_VERSION) -> dict[str, Any]:
+    return {
+        "minecraftVersion": minecraft_version,
+        "archetype": "house",
+        "style": "medieval",
+        "scale": "tiny",
+        "seed": 42,
+        "features": {
+            "floors": 1,
+            "floor_height": 4,
+            "roof": "gable",
+        },
+        "interior": "minimal",
+    }
+
+
+# --- 代表 4 課題定義テスト ----------------------------------------------------
+
+
+def test_representative_cases_match_json_file_and_defaults() -> None:
+    """代表 4 課題定数と evaluation/cases/v2-comparison-cases.json が完全一致する。"""
+    loaded = load_cases_file(CASES_JSON_PATH)
+    assert [c.case_id for c in loaded] == [
+        "japanese_house",
+        "medieval_tower",
+        "mountain_terrain",
+        "medieval_castle",
+    ]
+    assert loaded == REPRESENTATIVE_CASES
+    assert dump_cases_document(loaded) == json.loads(CASES_JSON_PATH.read_text(encoding="utf-8"))
+
+    for case in loaded:
+        assert case.minecraft_version == DEFAULT_BENCHMARK_VERSION == "26.4.1"
+        assert case.physics_policy == DEFAULT_BENCHMARK_POLICY == "vanilla_paste"
+        assert case.allow_fantasy is False
+        assert case.prompt.strip()
+        assert case.expected_checks
+
+
+def test_get_representative_case_unknown_raises() -> None:
+    with pytest.raises(BlueprintError, match="未知の代表課題"):
+        get_representative_case("unknown_case")
+
+
+# --- 共通定量メトリクス計測器テスト -------------------------------------------
+
+
+def test_measure_worldview_detects_nether_and_end_fantasy_blocks() -> None:
+    volume = BlockVolume()
+    volume.set(Vec3(0, 0, 0), BlockState("minecraft:stone_bricks"))
+    volume.set(Vec3(1, 0, 0), BlockState("minecraft:netherrack"))
+    volume.set(Vec3(2, 0, 0), BlockState("minecraft:netherrack"))
+    volume.set(Vec3(3, 0, 0), BlockState("minecraft:purpur_block"))
+
+    disallowed = measure_worldview(
+        volume, version=DEFAULT_BENCHMARK_VERSION, allow_fantasy=False
+    )
+    assert disallowed.disallowed_block_type_count == 2
+    assert disallowed.disallowed_cell_count == 3
+    assert disallowed.disallowed_block_types == (
+        "minecraft:netherrack",
+        "minecraft:purpur_block",
+    )
+    assert disallowed.per_block_counts == {
+        "minecraft:netherrack": 2,
+        "minecraft:purpur_block": 1,
+    }
+
+    allowed = measure_worldview(volume, version=DEFAULT_BENCHMARK_VERSION, allow_fantasy=True)
+    assert allowed.disallowed_block_type_count == 0
+    assert allowed.disallowed_cell_count == 0
+
+
+def test_measure_physics_detects_floating_carpet_and_gravity_under_vanilla_paste() -> None:
+    volume = BlockVolume()
+    volume.set(Vec3(0, 0, 0), BlockState("minecraft:stone_bricks"))
+    # 浮遊カーペット（下が空洞）と浮遊砂（重力ブロック）
+    volume.set(Vec3(0, 3, 0), BlockState("minecraft:white_carpet"))
+    volume.set(Vec3(2, 3, 0), BlockState("minecraft:sand"))
+
+    metrics, report = measure_physics(
+        volume, version=DEFAULT_BENCHMARK_VERSION, policy="vanilla_paste"
+    )
+    assert metrics.policy == "vanilla_paste"
+    assert metrics.is_valid is False
+    assert metrics.violation_group_count >= 2
+    assert metrics.violation_cell_count >= 2
+    assert report.violation_count == metrics.violation_cell_count
+
+
+def test_measure_repetition_detects_asymmetry_in_direct_volume() -> None:
+    symmetric = BlockVolume()
+    for y in range(3):
+        symmetric.set(Vec3(0, y, 0), BlockState("minecraft:stone_bricks"))
+        symmetric.set(Vec3(4, y, 0), BlockState("minecraft:stone_bricks"))
+
+    sym_metrics = measure_repetition(symmetric, mode="span_or_x_symmetry")
+    assert sym_metrics.applicable is True
+    assert sym_metrics.drift_count == 0
+    assert sym_metrics.symmetry_ratio == 1.0
+
+    # 片側のみブロックを追加して反復ずれを発生させる
+    symmetric.set(Vec3(1, 1, 0), BlockState("minecraft:dark_oak_log"))
+    asym_metrics = measure_repetition(symmetric, mode="span_or_x_symmetry")
+    assert asym_metrics.drift_count > 0
+    assert asym_metrics.symmetry_mismatch_cells > 0
+    assert asym_metrics.symmetry_ratio is not None and asym_metrics.symmetry_ratio < 1.0
+
+
+# --- 3 経路統合テスト（v1_make / v1_direct_json / v2_mcp） --------------------
+
+
+def test_three_paths_end_to_end_without_external_api() -> None:
+    """v1_make / v1_direct_json / v2_mcp の 3 経路を外部 API なしで実行・計測できる。"""
+    case = get_representative_case("japanese_house")
+
+    v1_make_res = evaluate_v1_make_spec(
+        case,
+        _minimal_buildspec(case.minecraft_version),
+        efficiency=EfficiencyMetrics(
+            input_tokens=600,
+            output_tokens=280,
+            round_trips=1,
+            error_fix_round_trips=0,
+            actual_model=None,
+            actual_effort=None,
+            measurement_mode="mock",
+        ),
+    )
+    assert v1_make_res.succeeded is True, v1_make_res.error
+    assert v1_make_res.worldview is not None
+    assert v1_make_res.physics is not None
+    assert v1_make_res.size is not None and v1_make_res.size.non_air_cells > 0
+    assert v1_make_res.efficiency.actual_model is None
+
+    v1_direct_res = evaluate_v1_direct_json(
+        case,
+        _minimal_direct_blueprint(
+            minecraft_version=case.minecraft_version,
+            include_fantasy=True,
+            include_floating_carpet=True,
+            asymmetric=True,
+        ),
+        efficiency=EfficiencyMetrics(
+            input_tokens=1200,
+            output_tokens=3200,
+            cached_input_tokens=200,
+            round_trips=3,
+            error_fix_round_trips=2,
+            actual_model="mock-parent",
+            actual_effort="medium",
+            measurement_mode="mock",
+        ),
+    )
+    assert v1_direct_res.succeeded is True, v1_direct_res.error
+    assert v1_direct_res.worldview is not None
+    assert v1_direct_res.worldview.disallowed_cell_count == 2
+    assert v1_direct_res.physics is not None
+    assert v1_direct_res.physics.violation_cell_count >= 1
+    assert v1_direct_res.repetition is not None
+    assert v1_direct_res.repetition.drift_count > 0
+
+    v2_res = evaluate_v2_mcp_scene(
+        case,
+        _load_v2_fixture("japanese_house"),
+        efficiency=EfficiencyMetrics(
+            input_tokens=1100,
+            output_tokens=900,
+            cached_input_tokens=500,
+            round_trips=2,
+            error_fix_round_trips=0,
+            actual_model="mock-parent",
+            actual_effort="medium",
+            measurement_mode="mock",
+        ),
+    )
+    assert v2_res.succeeded is True, v2_res.error
+    assert v2_res.worldview is not None and v2_res.worldview.disallowed_cell_count == 0
+    assert v2_res.physics is not None and v2_res.physics.violation_cell_count == 0
+    assert v2_res.repetition is not None and v2_res.repetition.drift_count == 0
+    assert v2_res.size is not None and v2_res.size.size_mismatch is False
+
+
+@pytest.mark.parametrize(
+    "case_id",
+    ["japanese_house", "medieval_tower", "mountain_terrain", "medieval_castle"],
+)
+def test_v2_mcp_representative_fixtures_pass_deterministic_metrics(case_id: str) -> None:
+    """代表 4 例 v2 フィクスチャすべてが 26.4.1 / vanilla_paste で決定論基準を満たす。"""
+    case = get_representative_case(case_id)
+    res = evaluate_v2_mcp_scene(
+        case,
+        _load_v2_fixture(case_id),
+        auto_apply_repairs=True,
+    )
+    assert res.succeeded is True, res.error
+    assert res.worldview is not None and res.worldview.disallowed_cell_count == 0
+    assert res.physics is not None and res.physics.violation_cell_count == 0
+    assert res.repetition is not None and res.repetition.drift_count == 0
+    assert res.size is not None and res.size.size_mismatch is False
+
+
+# --- 成功基準判定とレポート生成テスト -----------------------------------------
+
+
+def _make_clean_pair_results(
+    *,
+    direct_out_tokens: int = 4000,
+    v2_out_tokens: int = 1200,
+    measurement_mode: str = "measured",
+) -> list[PathEvaluationResult]:
+    vol = BlockVolume()
+    for x in range(5):
+        for z in range(5):
+            vol.set(Vec3(x, 0, z), BlockState("minecraft:stone_bricks"))
+    results: list[PathEvaluationResult] = []
+    for case in REPRESENTATIVE_CASES:
+        results.append(
+            evaluate_volume(
+                case,
+                "v1_direct_json",
+                vol,
+                efficiency=EfficiencyMetrics(
+                    input_tokens=1500,
+                    output_tokens=direct_out_tokens,
+                    round_trips=4,
+                    error_fix_round_trips=2,
+                    elapsed_ms=12000.0,
+                    actual_model="mock-parent",
+                    actual_effort="medium",
+                    measurement_mode=measurement_mode,  # type: ignore[arg-type]
+                ),
+            )
+        )
+        results.append(
+            evaluate_volume(
+                case,
+                "v2_mcp",
+                vol,
+                efficiency=EfficiencyMetrics(
+                    input_tokens=1200,
+                    output_tokens=v2_out_tokens,
+                    cached_input_tokens=400,
+                    round_trips=2,
+                    error_fix_round_trips=0,
+                    elapsed_ms=4200.0,
+                    actual_model="mock-parent",
+                    actual_effort="medium",
+                    measurement_mode=measurement_mode,  # type: ignore[arg-type]
+                ),
+            )
+        )
+    return results
+
+
+def test_acceptance_pending_when_visual_not_completed() -> None:
+    """目視評価が pending の場合、他の定量基準をすべて満たしても合格扱いしない。"""
+    results = _make_clean_pair_results(measurement_mode="measured")
+    decision = evaluate_acceptance(REPRESENTATIVE_CASES, results)
+    assert decision.overall_status == "pending"
+    by_id = {c.criterion_id: c for c in decision.criteria}
+    assert by_id["worldview_zero"].status == "passed"
+    assert by_id["repetition_zero"].status == "passed"
+    assert by_id["physics_zero"].status == "passed"
+    assert by_id["size_consistent"].status == "passed"
+    assert by_id["token_reduction"].status == "passed"
+    assert by_id["visual_quality"].status == "pending"
+
+
+def test_acceptance_passed_when_all_criteria_and_visual_met() -> None:
+    """全定量基準と目視評価を満たした場合のみ overall_status == 'passed' になる。"""
+    results = _make_clean_pair_results(measurement_mode="measured")
+    visuals = {
+        case.case_id: VisualEvaluation(
+            status="v2_superior",
+            vs_v1_make="v2_superior",
+            vs_v1_direct_json="v2_superior",
+            reviewer="human-reviewer",
+            notes="造形・配色ともに優位",
+        )
+        for case in REPRESENTATIVE_CASES
+    }
+    decision = evaluate_acceptance(REPRESENTATIVE_CASES, results, visuals)
+    assert decision.overall_status == "passed"
+    assert all(c.status == "passed" for c in decision.criteria)
+    assert decision.failed_reasons == ()
+    assert decision.pending_reasons == ()
+
+
+def test_acceptance_failed_on_worldview_or_token_or_visual_failure() -> None:
+    """世界観不整合・トークン削減未達・目視劣位をそれぞれ未達 (failed) として検出する。"""
+    results = _make_clean_pair_results(
+        direct_out_tokens=2000,
+        v2_out_tokens=1900,
+        measurement_mode="measured",
+    )
+    # 1 件に世界観不整合ブロックを混入させる
+    bad_vol = BlockVolume()
+    bad_vol.set(Vec3(0, 0, 0), BlockState("minecraft:netherrack"))
+    case0 = REPRESENTATIVE_CASES[0]
+    results = [r for r in results if not (r.case_id == case0.case_id and r.path == "v2_mcp")]
+    results.append(
+        evaluate_volume(
+            case0,
+            "v2_mcp",
+            bad_vol,
+            efficiency=EfficiencyMetrics(
+                input_tokens=1000,
+                output_tokens=1900,
+                measurement_mode="measured",
+            ),
+        )
+    )
+    visuals = {
+        case.case_id: VisualEvaluation(
+            status="v1_superior" if case.case_id == case0.case_id else "v2_superior",
+            vs_v1_make="v1_superior" if case.case_id == case0.case_id else "v2_superior",
+            vs_v1_direct_json="tie",
+        )
+        for case in REPRESENTATIVE_CASES
+    }
+
+    decision = evaluate_acceptance(REPRESENTATIVE_CASES, results, visuals)
+    assert decision.overall_status == "failed"
+    by_id = {c.criterion_id: c for c in decision.criteria}
+    assert by_id["worldview_zero"].status == "failed"
+    assert by_id["token_reduction"].status == "failed"
+    assert by_id["visual_quality"].status == "failed"
+
+
+def test_acceptance_distinguishes_mock_vs_measured_tokens() -> None:
+    """モックトークンは既定では実測扱いせず pending に留める。"""
+    results = _make_clean_pair_results(measurement_mode="mock")
+    decision_default = evaluate_acceptance(REPRESENTATIVE_CASES, results)
+    by_id = {c.criterion_id: c for c in decision_default.criteria}
+    assert by_id["token_reduction"].status == "pending"
+
+    decision_mock_ok = evaluate_acceptance(
+        REPRESENTATIVE_CASES, results, allow_mock_efficiency=True
+    )
+    by_id_ok = {c.criterion_id: c for c in decision_mock_ok.criteria}
+    assert by_id_ok["token_reduction"].status == "passed"
+
+
+def test_json_and_markdown_report_generation(tmp_path: Path) -> None:
+    """JSON と Markdown の比較評価レポートが正しく生成・保存される。"""
+    results = _make_clean_pair_results(measurement_mode="measured")
+    report = build_comparison_report(
+        experiment_id="exp-mock-001",
+        cases=REPRESENTATIVE_CASES,
+        results=results,
+        parent_model="mock-parent-model",
+        parent_effort="medium",
+        notes="API 消費なしの構造検証レポート",
+    )
+    json_path = write_comparison_report_json(report, tmp_path / "report.json")
+    md_path = write_comparison_report_markdown(report, tmp_path / "report.md")
+
+    loaded = json.loads(json_path.read_text(encoding="utf-8"))
+    assert loaded["experimentId"] == "exp-mock-001"
+    assert loaded["acceptance"]["overallStatus"] == "pending"
+    assert len(loaded["cases"]) == 4
+
+    md_text = md_path.read_text(encoding="utf-8")
+    assert md_text == render_comparison_report_markdown(report)
+    assert "# v2 同一親モデル比較評価レポート: exp-mock-001" in md_text
+    assert "## 成功基準判定（requirements.md §4）" in md_text
+    assert "## 課題別・経路別メトリクス" in md_text
+    assert "## ユーザー目視評価" in md_text
+    assert "japanese_house" in md_text
+    assert "未確定 (pending)" in md_text
+
+
+# --- API 呼出しガード・CLI ドライランテスト -----------------------------------
+
+
+def test_api_call_guard_blocks_by_default_and_enforces_limit() -> None:
+    """既定では外部 API 呼出しを拒否し、許可時も max_calls 上限を厳密に守る。"""
+    default_guard = ApiCallGuard()
+    with pytest.raises(ApiCallBlockedError):
+        default_guard.check_and_consume(label="japanese_house:v2_mcp")
+
+    with pytest.raises(BlueprintError, match="max_calls"):
+        ApiCallGuard(allow_api_call=True, max_calls=0)
+
+    limited_guard = ApiCallGuard(allow_api_call=True, max_calls=2)
+    assert limited_guard.check_and_consume(label="call-1") == 1
+    assert limited_guard.check_and_consume(label="call-2") == 2
+    assert limited_guard.remaining_calls == 0
+    with pytest.raises(ApiCallLimitError):
+        limited_guard.check_and_consume(label="call-3")
+
+
+def test_run_guarded_comparison_enforces_guard_before_invoker() -> None:
+    """run_guarded_comparison はガード拒否時に invoker を 1 度も呼ばない。"""
+    called = 0
+
+    def _never_called(case: Any, path: Any) -> tuple[dict[str, Any], EfficiencyMetrics]:
+        nonlocal called
+        called += 1
+        return {}, EfficiencyMetrics()
+
+    with pytest.raises(ApiCallBlockedError):
+        run_guarded_comparison(
+            experiment_id="blocked-exp",
+            cases=(get_representative_case("japanese_house"),),
+            paths=("v1_direct_json",),
+            guard=ApiCallGuard(allow_api_call=False, max_calls=0),
+            invoker=_never_called,
+        )
+    assert called == 0
+
+    # 上限 1 回で 2 経路を要求した場合、2 回目の前に停止し invoker は 1 回しか呼ばれない
+    def _mock_invoker(case: Any, path: Any) -> tuple[dict[str, Any], EfficiencyMetrics]:
+        nonlocal called
+        called += 1
+        payload = _minimal_direct_blueprint(minecraft_version=case.minecraft_version)
+        return payload, EfficiencyMetrics(output_tokens=100, measurement_mode="mock")
+
+    with pytest.raises(ApiCallLimitError):
+        run_guarded_comparison(
+            experiment_id="limited-exp",
+            cases=(get_representative_case("japanese_house"),),
+            paths=("v1_direct_json", "v2_mcp"),
+            guard=ApiCallGuard(allow_api_call=True, max_calls=1),
+            invoker=_mock_invoker,
+        )
+    assert called == 1
+
+
+def test_cli_dry_run_writes_reports_without_api_calls(tmp_path: Path) -> None:
+    """CLI の既定ドライランは外部通信なしで JSON/Markdown レポートを出力する。"""
+    json_out = tmp_path / "dry.json"
+    md_out = tmp_path / "dry.md"
+    code = cli_main(
+        [
+            "--experiment-id",
+            "cli-dry-run",
+            "--cases",
+            str(CASES_JSON_PATH),
+            "--json-out",
+            str(json_out),
+            "--md-out",
+            str(md_out),
+        ]
+    )
+    assert code == 0
+    assert json_out.is_file()
+    assert md_out.is_file()
+    payload = json.loads(json_out.read_text(encoding="utf-8"))
+    assert payload["experimentId"] == "cli-dry-run"
+    assert payload["acceptance"]["overallStatus"] == "pending"
+    assert payload["results"] == []
