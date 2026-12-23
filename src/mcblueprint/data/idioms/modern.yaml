@@ -1,0 +1,122 @@
+formatVersion: 1
+style: modern
+idioms:
+  - id: modern.recessed_curtain_window
+    category: window
+    summary: 外壁面から1ブロック後退した大判ガラスと上下の水平フレームによるモダン窓
+    styles: [modern]
+    min_bay_width: 3
+    min_height: 4
+    occupied_cells:
+      bounds: [[-1, 0, -1], [1, 3, 0]]
+      parts:
+        - role: bottom_spandrel
+          bounds: [[-1, 0, 0], [1, 0, 0]]
+          block_hint: full
+        - role: glazing
+          bounds: [[-1, 1, -1], [1, 2, -1]]
+          block_hint: minecraft:glass
+        - role: top_header
+          bounds: [[-1, 3, 0], [1, 3, 0]]
+          block_hint: slab[type=top]
+    clearance:
+      opening_width: 3
+      opening_height: 2
+    fallback_when_narrow:
+      max_bay_width: 2
+      suggestion: 1列または2列のスリット後退ガラスへ縮小する
+    related_modules:
+      - modern.glazed_bay
+
+  - id: modern.louver_shutter_fin
+    category: shutter
+    summary: 後退ガラスの両脇に縦ルーバー（開いたトラップドア）を配する日除けフィン
+    styles: [modern]
+    min_bay_width: 3
+    min_height: 3
+    occupied_cells:
+      bounds: [[-1, 0, -1], [1, 2, 0]]
+      parts:
+        - role: glazing
+          bounds: [[0, 0, -1], [0, 1, -1]]
+          block_hint: glass_pane
+        - role: left_fin
+          bounds: [[-1, 0, 0], [-1, 1, 0]]
+          block_hint: trapdoor[open=true]
+        - role: right_fin
+          bounds: [[1, 0, 0], [1, 1, 0]]
+          block_hint: trapdoor[open=true]
+        - role: shade_cap
+          bounds: [[-1, 2, 0], [1, 2, 0]]
+          block_hint: slab[type=bottom]
+    clearance:
+      opening_width: 1
+      opening_height: 2
+    fallback_when_narrow:
+      max_bay_width: 2
+      suggestion: 縦ルーバーを省き、水平スラブ庇のみにする
+
+  - id: modern.recessed_portal_entry
+    category: entrance
+    summary: 後退した入口開口と水平フラットキャノピーを組み合わせたモダンエントランス
+    styles: [modern]
+    min_bay_width: 3
+    min_height: 4
+    occupied_cells:
+      bounds: [[-1, 0, 0], [1, 3, 2]]
+      parts:
+        - role: threshold
+          bounds: [[-1, 0, 0], [1, 0, 0]]
+          block_hint: full
+        - role: flat_canopy
+          bounds: [[-1, 3, 0], [1, 3, 2]]
+          block_hint: slab[type=bottom]
+    clearance:
+      opening_width: 1
+      opening_height: 2
+    fallback_when_narrow:
+      max_bay_width: 2
+      suggestion: 開口を1×2に保ち、キャノピー張り出しを1ブロックへ短縮する
+    related_modules:
+      - modern.recessed_entry
+
+  - id: modern.parapet_flat_eave
+    category: eave
+    summary: 陸屋根の水平スラブコーニスと低いパラペット立ち上がりで構成する屋根縁
+    styles: [modern]
+    min_bay_width: 3
+    min_height: 2
+    occupied_cells:
+      bounds: [[-1, 0, 0], [1, 1, 1]]
+      parts:
+        - role: roof_slab_edge
+          bounds: [[-1, 0, 0], [1, 0, 0]]
+          block_hint: full
+        - role: parapet_wall
+          bounds: [[-1, 1, 0], [1, 1, 0]]
+          block_hint: wall
+        - role: drip_edge
+          bounds: [[-1, 0, 1], [1, 0, 1]]
+          block_hint: slab[type=bottom]
+    related_modules:
+      - modern.flat_cornice
+      - modern.parapet_eave
+
+  - id: modern.glass_balcony_guard
+    category: decoration
+    summary: 張り出しスラブ床とガラス板手すりによるモダンバルコニー装飾
+    styles: [modern]
+    min_bay_width: 3
+    min_height: 2
+    occupied_cells:
+      bounds: [[-1, 0, 0], [1, 1, 1]]
+      parts:
+        - role: balcony_slab
+          bounds: [[-1, 0, 0], [1, 0, 1]]
+          block_hint: slab[type=top]
+        - role: glass_guard
+          bounds: [[-1, 1, 1], [1, 1, 1]]
+          block_hint: glass_pane
+    fallback_when_narrow:
+      max_bay_width: 2
+      suggestion: バルコニー張り出しを省き、窓面直付けの手すりのみにする

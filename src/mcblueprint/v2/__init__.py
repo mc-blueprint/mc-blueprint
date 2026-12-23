@@ -58,6 +58,7 @@ from mcblueprint.v2.ir import (
     TerrainDeclNode,
     parse_scene,
 )
+from mcblueprint.v2.mcp_server import create_mcp_server
 from mcblueprint.v2.physics import (
     DEFAULT_PHYSICS_POLICY,
     UNVERIFIED_DYNAMIC_CATEGORIES,
@@ -87,6 +88,7 @@ from mcblueprint.v2.repair import (
     repair_patches_to_json,
     serialize_repair_patches,
 )
+from mcblueprint.v2.state_store import SceneStateStore
 from mcblueprint.v2.surface_layer import CompiledSurfaceLayer
 from mcblueprint.v2.terrain_decl import clear_terrain_cache, terrain_cache_size
 
@@ -132,6 +134,7 @@ __all__ = [
     "ReplaceNode",
     "SceneIR",
     "SceneNode",
+    "SceneStateStore",
     "SceneValidationError",
     "SetNode",
     "SpanLayoutNode",
@@ -150,6 +153,7 @@ __all__ = [
     "compile_scene",
     "compile_to_block_volume",
     "compile_to_region_volumes",
+    "create_mcp_server",
     "deserialize_repair_patches",
     "expand_region_with_halo",
     "export_block_volume",
