@@ -149,13 +149,14 @@ class TerrainDensity:
             inside = ((x >= a.x) & (x <= b.x) & (z >= a.z) & (z <= b.z)
                       & (y >= a.y) & (y <= b.y))
             width = max(1, (b.x - a.x) // 5)
-            opening = ((x >= a.x) & (x <= b.x) & (y > a.y) & (y <= b.y)) & (
-                                ((x - (a.x + b.x) / 2) /
-                                  ((b.x - a.x) / 2 - width)) ** 2 +
-                                 ((y - a.y) / (b.y - a.y - 2)) ** 2 < 1)
-            support = inside & ~opening
+            opening = (inside & (y > a.y)) & (
+                ((x - (a.x + b.x) / 2) / ((b.x - a.x) / 2 - width)) ** 2
+                + ((y - a.y) / (b.y - a.y - 2)) ** 2 < 1
+            )
+            arch_support = inside & ~opening
+            support = (support | arch_support) & ~opening
             density[opening] = -1
-            density[support] = 1
+            density[arch_support] = 1
         density[cavity] = -1
         support &= ~cavity
         density[y == field.bounds.min.y] = 1
@@ -236,15 +237,55 @@ def plan_density(field: TerrainField, *, overhangs: bool = True, arches: bool = 
                 nodes.append(node)
                 edges.append((previous, node.id))
                 previous = node.id
-    arch = None
-    if arches:
-        arch = AABB(Vec3(bounds.min.x + bounds.size.x // 5, bounds.min.y, cz - 2),
-                    Vec3(bounds.max.x - bounds.size.x // 5,
-                         bounds.min.y + max(8, band // 2), cz + 2))
-        if main_cave:
-            raise BlueprintError("主空洞とアーチは別の密度計画で指定してください")
+    arch = _plan_arch(bounds, band, cz, nodes) if arches else None
     return TerrainDensity(field, overhangs, arches, main_cave, entrances,
                           tuple(nodes), tuple(edges), arch, chambers)
+
+
+def _arch_interferes_with_cave(arch: AABB, nodes: list[CaveNode] | tuple[CaveNode, ...],
+                               cover: int = 2) -> bool:
+    """アーチ領域が主空洞ノード群の岩盤被り厚(cover)と交差するかを判定する。"""
+    margin = Vec3(cover, cover, cover)
+    for node in nodes:
+        node_min = node.center - node.radius - margin
+        node_max = node.center + node.radius + margin
+        min_x, max_x = max(arch.min.x, node_min.x), min(arch.max.x, node_max.x)
+        min_y, max_y = max(arch.min.y, node_min.y), min(arch.max.y, node_max.y)
+        min_z, max_z = max(arch.min.z, node_min.z), min(arch.max.z, node_max.z)
+        if min_x > max_x or min_y > max_y or min_z > max_z:
+            continue
+        gy, gz, gx = np.meshgrid(
+            np.arange(min_y, max_y + 1, dtype=np.float64),
+            np.arange(min_z, max_z + 1, dtype=np.float64),
+            np.arange(min_x, max_x + 1, dtype=np.float64), indexing="ij")
+        if np.any(_ellipsoid(gx, gy, gz, node, cover)):
+            return True
+    return False
+
+
+def _plan_arch(bounds: AABB, band: int, cz: int, nodes: list[CaveNode]) -> AABB:
+    """アーチの配置領域を決定する。主空洞あり時は空間非干渉な位置を探索する。"""
+    ax0 = bounds.min.x + bounds.size.x // 5
+    ax1 = bounds.max.x - bounds.size.x // 5
+    arch_height = max(8, band // 2)
+    if not nodes:
+        return AABB(Vec3(ax0, bounds.min.y, cz - 2),
+                    Vec3(ax1, bounds.min.y + arch_height, cz + 2))
+    z_starts = sorted(range(bounds.min.z, bounds.max.z - 3),
+                      key=lambda z0: (abs(z0 - (cz - 2)), z0))
+    for z0 in z_starts:
+        candidate = AABB(Vec3(ax0, bounds.min.y, z0),
+                         Vec3(ax1, bounds.min.y + arch_height, z0 + 4))
+        if not _arch_interferes_with_cave(candidate, nodes):
+            return candidate
+    cave_shell_top = max(n.center.y + n.radius.y + 2 for n in nodes)
+    ay0 = cave_shell_top + 1
+    ay1 = min(bounds.max.y, ay0 + arch_height)
+    if ay1 - ay0 >= 8:
+        candidate = AABB(Vec3(ax0, ay0, cz - 2), Vec3(ax1, ay1, cz + 2))
+        if not _arch_interferes_with_cave(candidate, nodes):
+            return candidate
+    raise BlueprintError("主空洞とアーチが空間干渉するため共存できません")
 
 
 def check_density_region(plan: TerrainDensity, volume: BlockVolume | RegionVolume,
