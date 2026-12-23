@@ -59,7 +59,19 @@ _ROOF_STYLES = frozenset({"cone", "pyramid", "gable", "hip"})
 _ROOF_PROFILE_KINDS = frozenset({"full", "stairs", "slab"})
 _SURFACE_PLACEMENTS = frozenset({"above", "replace"})
 _COMMON_NODE_KEYS = frozenset(
-    {"type", "nodeId", "id", "label", "reserved", "role", "onConflict", "stage", "owner"}
+    {
+        "type",
+        "nodeId",
+        "id",
+        "label",
+        "reserved",
+        "role",
+        "onConflict",
+        "stage",
+        "owner",
+        "lockState",
+        "lock_state",
+    }
 )
 
 
@@ -147,6 +159,7 @@ class NodeMeta:
     on_conflict: ConflictMode | None = None
     stage: int | None = None
     owner: str | None = None
+    lock_state: bool | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -697,6 +710,29 @@ class _Parser:
             )
             owner = None
 
+        has_lock_camel = "lockState" in data
+        has_lock_snake = "lock_state" in data
+        lock_state: bool | None = None
+        if has_lock_camel and has_lock_snake:
+            self.add_error(
+                "INVALID_VALUE",
+                path,
+                "'lockState' と 'lock_state' は同時に指定できません。",
+                node_id=node_id,
+            )
+        elif has_lock_camel or has_lock_snake:
+            lock_key = "lockState" if has_lock_camel else "lock_state"
+            raw_lock = data[lock_key]
+            if not isinstance(raw_lock, bool):
+                self.add_error(
+                    "INVALID_VALUE",
+                    f"{path}.{lock_key}",
+                    f"{lock_key} は真偽値が必要です。",
+                    node_id=node_id,
+                )
+            else:
+                lock_state = raw_lock
+
         return NodeMeta(
             node_id=node_id,
             path=path,
@@ -706,6 +742,7 @@ class _Parser:
             on_conflict=on_conflict,
             stage=stage,
             owner=owner,
+            lock_state=lock_state,
         )
 
     def _parse_node_list(

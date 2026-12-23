@@ -141,6 +141,7 @@ class CompiledScene:
     bounds: AABB | None
     node_bounds: dict[str, AABB]
     diagnostics: tuple[Diagnostic, ...] = ()
+    locked_node_ids: frozenset[str] = frozenset()
 
     def execute(self, volume: BlockVolume | RegionVolume) -> None:
         """5 段合成順でコンパイル済み操作列を対象ボリュームへ適用する。"""
@@ -246,6 +247,7 @@ class _Compiler:
         self.errors: list[Diagnostic] = []
         self.ops: list[CompiledStep] = []
         self.node_bounds: dict[str, AABB] = {}
+        self.locked_node_ids: set[str] = set()
 
     def _add_error(
         self,
@@ -330,6 +332,7 @@ class _Compiler:
         parent_attrs: CellAttributes,
         parent_conflict: str,
         parent_stage: int | None,
+        parent_lock_state: bool = False,
         root_node_id: str,
         path_prefix: str = "",
     ) -> None:
@@ -337,6 +340,9 @@ class _Compiler:
         eff_path = f"{path_prefix}/{meta.path}" if path_prefix else meta.path
         eff_conflict = meta.on_conflict or parent_conflict
         inherited_stage = meta.stage if meta.stage is not None else parent_stage
+        eff_lock_state = meta.lock_state if meta.lock_state is not None else parent_lock_state
+        if eff_lock_state:
+            self.locked_node_ids.add(meta.node_id)
         default_stage = (
             1
             if isinstance(node, TerrainDeclNode)
@@ -506,6 +512,7 @@ class _Compiler:
                     parent_attrs=group_attrs,
                     parent_conflict=eff_conflict,
                     parent_stage=inherited_stage,
+                    parent_lock_state=eff_lock_state,
                     root_node_id=root_node_id,
                     path_prefix=eff_path,
                 )
@@ -519,6 +526,7 @@ class _Compiler:
                 parent_attrs=attrs,
                 parent_conflict=eff_conflict,
                 parent_stage=inherited_stage,
+                parent_lock_state=eff_lock_state,
                 root_node_id=root_node_id,
                 eff_path=eff_path,
             )
@@ -532,6 +540,7 @@ class _Compiler:
                 parent_attrs=attrs,
                 parent_conflict=eff_conflict,
                 parent_stage=inherited_stage,
+                parent_lock_state=eff_lock_state,
                 root_node_id=root_node_id,
                 eff_path=eff_path,
             )
@@ -584,6 +593,7 @@ class _Compiler:
         parent_attrs: CellAttributes,
         parent_conflict: str,
         parent_stage: int | None,
+        parent_lock_state: bool = False,
         root_node_id: str,
         eff_path: str,
     ) -> None:
@@ -618,6 +628,7 @@ class _Compiler:
                     parent_attrs=parent_attrs,
                     parent_conflict=parent_conflict,
                     parent_stage=parent_stage,
+                    parent_lock_state=parent_lock_state,
                     root_node_id=root_node_id,
                     path_prefix=f"{eff_path}#radial[{idx}]",
                 )
@@ -631,6 +642,7 @@ class _Compiler:
         parent_attrs: CellAttributes,
         parent_conflict: str,
         parent_stage: int | None,
+        parent_lock_state: bool = False,
         root_node_id: str,
         eff_path: str,
     ) -> None:
@@ -753,6 +765,7 @@ class _Compiler:
                     parent_attrs=parent_attrs,
                     parent_conflict=parent_conflict,
                     parent_stage=parent_stage,
+                    parent_lock_state=parent_lock_state,
                     root_node_id=root_node_id,
                     path_prefix=f"{eff_path}#{tag}",
                 )
@@ -1130,6 +1143,7 @@ class _Compiler:
             operations=ordered_ops,
             bounds=total_bounds,
             node_bounds=dict(self.node_bounds),
+            locked_node_ids=frozenset(self.locked_node_ids),
         )
 
 
@@ -1159,6 +1173,7 @@ def compile_to_block_volume(
     *,
     validate_blocks: bool = True,
     max_scene_size: Vec3 = DEFAULT_MAX_SCENE_SIZE,
+    auto_state: bool = False,
 ) -> tuple[CompiledScene, BlockVolume]:
     """Scene IR をコンパイルして単一 BlockVolume へ展開する。"""
     compiled = compile_scene(
@@ -1166,6 +1181,13 @@ def compile_to_block_volume(
     )
     volume = BlockVolume()
     compiled.execute(volume)
+    if auto_state:
+        from mcblueprint.v2.auto_state import AutoStateLinker
+
+        AutoStateLinker(compiled.scene.minecraft_version).link_block_volume(
+            volume,
+            locked_node_ids=compiled.locked_node_ids,
+        )
     return compiled, volume
 
 
@@ -1175,6 +1197,7 @@ def compile_to_region_volumes(
     region_size: Vec3 = DEFAULT_REGION_SIZE,
     validate_blocks: bool = True,
     max_scene_size: Vec3 = DEFAULT_MAX_SCENE_SIZE,
+    auto_state: bool = False,
 ) -> tuple[CompiledScene, list[RegionVolume]]:
     """Scene IR をコンパイルし、領域分割した RegionVolume 群へ展開する。"""
     compiled = compile_scene(
@@ -1183,6 +1206,11 @@ def compile_to_region_volumes(
     if compiled.bounds is None:
         return compiled, []
     b = compiled.bounds
+    linker = None
+    if auto_state:
+        from mcblueprint.v2.auto_state import AutoStateLinker
+
+        linker = AutoStateLinker(compiled.scene.minecraft_version)
     volumes: list[RegionVolume] = []
     for y0 in range(b.min.y, b.max.y + 1, region_size.y):
         y1 = min(y0 + region_size.y - 1, b.max.y)
@@ -1192,5 +1220,7 @@ def compile_to_region_volumes(
                 x1 = min(x0 + region_size.x - 1, b.max.x)
                 rv = RegionVolume(AABB(Vec3(x0, y0, z0), Vec3(x1, y1, z1)))
                 compiled.execute(rv)
+                if linker is not None:
+                    linker.link_compiled_region(compiled, rv)
                 volumes.append(rv)
     return compiled, volumes
