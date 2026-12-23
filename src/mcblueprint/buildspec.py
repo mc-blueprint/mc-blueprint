@@ -137,7 +137,7 @@ def _normalize(data: dict[str, Any]) -> dict[str, Any]:
         path = ".".join(map(str, err.absolute_path)) or "(root)"
         message = err.message
         if path == "minecraftVersion" and isinstance(result.get(path), str):
-            versions = ("1.21.11", "26.1.2", "26.2", "26.3")
+            versions = ("1.21.11", "26.1.2", "26.2", "26.3", "26.4.1")
             message += f" {_near(result[path], versions)}"
         raise BlueprintError(f"BuildSpec.{path}: {message}")
     validate_schema(result.get("config", {}), load_schema("config.schema.json"), "BuildSpec.config")

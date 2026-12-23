@@ -5,7 +5,7 @@
   "additionalProperties": false,
   "properties": {
     "formatVersion": {"const": 1},
-    "minecraftVersion": {"enum": ["1.21.11", "26.1.2", "26.2", "26.3"]},
+    "minecraftVersion": {"enum": ["1.21.11", "26.1.2", "26.2", "26.3", "26.4.1"]},
     "archetype": {"enum": ["house", "tower", "castle", "town", "terrain", "cave", "underground_city", "city"]},
     "style": {"type": "string", "minLength": 1},
     "scale": {"enum": ["tiny", "small", "medium", "large", "huge"]},

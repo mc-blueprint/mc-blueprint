@@ -24,6 +24,7 @@ VALID_SUPPORT_SURFACES = frozenset({"full", "center", "rigid", "carpetSupport"})
 SIDE_DIRECTIONS = ("north", "south", "east", "west")
 FANTASY_TAGS = frozenset({"NETHER", "END_FANTASY"})
 MAX_LIMIT = 50
+DEFAULT_MINECRAFT_VERSION = "26.4.1"
 
 
 @dataclass(frozen=True)
@@ -387,7 +388,7 @@ class BlockIndex:
     @classmethod
     def from_version(
         cls,
-        version: str,
+        version: str = DEFAULT_MINECRAFT_VERSION,
         *,
         colorpack: ColorPack | None = None,
         use_bundled_colorpack: bool = True,
@@ -725,13 +726,19 @@ class BlockIndex:
 
 
 @cache
-def load_block_index(version: str) -> BlockIndex:
-    """指定版の BlockIndex をキャッシュ付きで構築・取得する。"""
+def _load_block_index_cached(version: str) -> BlockIndex:
     return BlockIndex.from_version(version)
 
 
+def load_block_index(version: str = DEFAULT_MINECRAFT_VERSION) -> BlockIndex:
+    """指定版の BlockIndex をキャッシュ付きで構築・取得する。"""
+    return _load_block_index_cached(version)
+
+
 def search_blocks(
-    version: str, query: SearchQuery | None = None, **kwargs: Any
+    version: str = DEFAULT_MINECRAFT_VERSION,
+    query: SearchQuery | None = None,
+    **kwargs: Any,
 ) -> tuple[SearchCandidate, ...]:
     """指定版に対するブロック検索の簡易エントリポイント。"""
     if query is not None and kwargs:

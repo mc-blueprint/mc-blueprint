@@ -14,6 +14,7 @@ import pytest
 from mcblueprint import blockdata
 from mcblueprint.errors import BlueprintError
 from mcblueprint.v2.block_index import (
+    DEFAULT_MINECRAFT_VERSION,
     EMPTY_SUPPORT,
     FANTASY_TAGS,
     BlockIndex,
@@ -31,10 +32,10 @@ from mcblueprint.v2.block_index import (
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = REPO_ROOT / "src" / "mcblueprint" / "data"
 SIDECAR_DIR = DATA_DIR / "blockdata" / "v2"
-ALL_VERSIONS = ("1.21.11", "26.1.2", "26.2", "26.3")
+ALL_VERSIONS = ("1.21.11", "26.1.2", "26.2", "26.3", "26.4.1")
 
 
-def test_all_four_sidecars_lock_and_base_sha256_integrity() -> None:
+def test_all_five_sidecars_lock_and_base_sha256_integrity() -> None:
     lock = json.loads((DATA_DIR / "lock.json").read_text(encoding="utf-8"))
     sidecar_lock = lock["blockdataV2Sidecar"]
     base_lock = lock["blockdata"]
@@ -383,6 +384,23 @@ def test_warm_search_latency_under_5ms() -> None:
     p95_ms = sorted(elapsed_ms)[int(iterations * 0.95)]
     assert avg_ms < 5.0, f"平均検索時間が 5ms を超過: {avg_ms:.3f}ms"
     assert p95_ms < 5.0, f"p95 検索時間が 5ms を超過: {p95_ms:.3f}ms"
+
+
+def test_default_version_is_26_4_1_and_explicit_versions_still_work() -> None:
+    assert DEFAULT_MINECRAFT_VERSION == "26.4.1"
+    default_index = load_block_index()
+    assert default_index.version == "26.4.1"
+    assert default_index is load_block_index("26.4.1")
+    assert BlockIndex.from_version().version == "26.4.1"
+    assert default_index.get("minecraft:calcite_pillar") is not None
+
+    default_hits = search_blocks(text="calcite_pillar", limit=5)
+    assert any(c.block_id == "minecraft:calcite_pillar" for c in default_hits)
+
+    for version in ("1.21.11", "26.1.2", "26.2", "26.3"):
+        explicit = load_block_index(version)
+        assert explicit.version == version
+        assert explicit.get("minecraft:calcite_pillar") is None
 
 
 def test_query_validation_errors() -> None:

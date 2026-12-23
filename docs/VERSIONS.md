@@ -13,7 +13,8 @@ mcblueprint build examples/house.json --minecraft-version 26.3
 | `1.21.11` | 4671 | 1166 | 2025-12 リリース。1.21 系の最終 |
 | `26.1.2` | 4790 | 1168 | 2026-04。年ベース採番（`26.x`）の最初のライン |
 | `26.2` | 4903 | 1196 | 2026-06 |
-| `26.3` | 5023 | 1286 | 2026-09。現時点の最新 |
+| `26.3` | 5023 | 1286 | 2026-09 |
+| `26.4.1` | 5141 | 1311 | 2026-12。現時点の最新・v2 既定版 |
 
 DataVersion は `.schem` / `.litematic` に書き込まれる値で、`import` 時にファイルのバージョンを判定するのにも使う。同梱データにない DataVersion のファイルは、それより新しくない最も近いバージョン（どれより古ければ最も古いバージョン）で読み込み、その旨を表示する。
 
@@ -33,6 +34,11 @@ DataVersion は `.schem` / `.litematic` に書き込まれる値で、`import` �
 ### 26.2 → 26.3
 
 - 追加: 羊毛とコンクリートの `_slab` / `_stairs`（16 色 × 2 × 2 = 64 種）、ポプラ（`poplar_*`: 原木・板材・ドア・フェンス・看板・葉（`orange` / `red` / `yellow_poplar_leaves`）など）、`red_shrub`, `shelf_mushroom`, `straw_bed`, `poplar_shelf`
+
+### 26.3 → 26.4.1
+
+- 追加: 25 種 — 方解石系（`calcite_pillar`, `calcite_slab` / `_stairs` / `_wall`, `polished_calcite*`, `polished_calcite_bricks*`）、氷塊・雪系（`packed_ice_bricks*`, `chiseled_packed_ice`, `brittle_ice`, `ice_crystal`, `icicle`, `snow_bricks*`）、`chiseled_soulshale`
+- 変更: `jukebox` に `playlist_mode` プロパティ（`true` / `false`、既定 `false`）を追加
 
 ## バージョンの追加
 
