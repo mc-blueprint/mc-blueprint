@@ -31,6 +31,7 @@ class ViewerServer(ThreadingHTTPServer):
     """
 
     daemon_threads = False
+    request_queue_size = 128
 
     def __init__(self, prepared: ViewerInput, assets: Path):
         self.prepared = prepared

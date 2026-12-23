@@ -377,6 +377,12 @@ def _add_render_parser(subparsers) -> None:
     parser.add_argument("--setup", action="store_true", help="対応Chromiumだけを取得する")
     parser.add_argument("--views", help="iso,front,top（既定は全3視点）")
     parser.add_argument("--out", type=Path, help="画像保存先（既定preview/）")
+    parser.add_argument(
+        "--lighting",
+        choices=("vanilla", "inspection"),
+        default=None,
+        help="照明プリセット（vanilla / inspection、既定vanilla）",
+    )
     parser.add_argument("--set", action="append", default=[], metavar="KEY=VALUE")
     parser.add_argument("--minecraft-version")
 
@@ -459,7 +465,8 @@ def _run_render(args: argparse.Namespace, out: TextIO) -> int:
 
     if args.setup:
         if (args.input is not None or args.views is not None
-                or args.out is not None or args.set or args.minecraft_version):
+                or args.out is not None or args.lighting is not None
+                or args.set or args.minecraft_version):
             raise BlueprintError("--setupは入力・描画オプションと併用できません")
         setup()
         return EXIT_OK
@@ -468,11 +475,15 @@ def _run_render(args: argparse.Namespace, out: TextIO) -> int:
     views = tuple((args.views if args.views is not None else "iso,front,top").split(","))
     if not views or len(set(views)) != len(views) or any(v not in VIEWS for v in views):
         raise BlueprintError("--viewsはiso,front,topから重複なしで指定してください")
+    lighting = args.lighting or "vanilla"
     try:
         prepared = prepare_input(args.input, overrides=args.set,
                                  minecraft_version=args.minecraft_version)
         assets = ensure_assets(prepared.scene["minecraftVersion"], prepared.config["assets"])
-        for path in render(prepared, assets, args.out or Path("preview"), views=views, out=out):
+        for path in render(
+            prepared, assets, args.out or Path("preview"),
+            views=views, out=out, lighting=lighting,
+        ):
             print(f"Wrote {path.as_posix()}", file=out)
     except (OSError, ValueError) as exc:
         raise BlueprintError(f"render: {exc}") from exc
