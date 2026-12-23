@@ -1,16 +1,16 @@
 ---
 name: minecraft-blueprint
-description: Minecraft の建築を BuildSpec から生成し、評価診断に沿って調整する。住宅・塔・城郭の新規作成は mcblueprint CLI を使い、Blueprint の細部修正や既存 .schem / .litematic の編集では従来の Blueprint 手順を使う。
+description: Minecraft の建築を BuildSpec から生成し、評価診断に沿って調整する。対応済みの全8アーキタイプ（住宅・塔・城郭・街並み・都市・地形・洞窟・地下都市）の新規作成は mcblueprint CLI を使い、Blueprint の細部修正や既存 .schem / .litematic の編集では従来の Blueprint 手順を使う。
 ---
 
 # Minecraft 建築
 
-新しい住宅・塔・城郭は BuildSpec を入力し、配置・材質・評価を mcblueprint に任せます。Blueprint は細部の直接修正が必要な場合に使います。.schem / .litematic 自体を直接作成・編集しません。
+新規の建築・地形・地下構造は BuildSpec を入力し、配置・材質・評価を mcblueprint に任せます。Blueprint は細部の直接修正が必要な場合に使います。.schem / .litematic 自体を直接作成・編集しません。
 
 ## BuildSpec の手順
 
-1. `mcblueprint archetypes` で対応語彙を見て、`house`・`tower`・`castle` の対応済みplannerから選びます。
-2. `mcblueprint spec-template <archetype> --minecraft-version <版>` の出力を YAML ファイルに保存し、依頼内容を反映します。版は依頼者に確認するか、プロジェクトの既定に従います。
+1. `mcblueprint archetypes` で対応語彙を確認し、対応済みの全8アーキタイプ（`house`・`tower`・`castle`・`town`・`city`・`terrain`・`cave`・`underground_city`）から選びます。`city` は `town` と同じ planner を使い、`terrain` は地形単独、`cave` は洞窟単独、`underground_city` は洞窟内の地下都市に対応します。
+2. `mcblueprint spec-template <archetype> --minecraft-version <版>` の出力を YAML ファイルに保存し、依頼内容（規模・様式・features・site・seed 等）を反映します。版は依頼者に確認するか、プロジェクトの既定に従います。
 3. `mcblueprint make <spec.yaml> --emit blueprint` を実行し、診断と終了コードを確認します。
 4. 評価失敗なら診断に明示された修正対象だけを変更して再実行します。画像は利用者が求めたとき、または数値評価で判断できない見た目の確認に必要なときだけ `mcblueprint preview <emitされたBlueprint.json> --views isometric` で使います。
 5. 次のいずれかで試行を止め、結果と残る診断を利用者へ報告します。
