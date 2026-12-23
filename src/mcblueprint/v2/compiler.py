@@ -8,12 +8,14 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 from mcblueprint import blockdata
+from mcblueprint.errors import BlueprintError
 from mcblueprint.model.block import BlockState
 from mcblueprint.model.vec import AABB, Vec3
 from mcblueprint.operations.base import intersect
 from mcblueprint.operations.box_like import iter_box
 from mcblueprint.operations.replace import AIR, matches
 from mcblueprint.operations.transform import Transform
+from mcblueprint.terrain_density import TerrainDensity
 from mcblueprint.v2.ir import (
     DEFAULT_MAX_SCENE_SIZE,
     MAX_EXPANDED_OPS,
@@ -30,7 +32,18 @@ from mcblueprint.v2.ir import (
     SceneValidationError,
     SetNode,
     SpanLayoutNode,
+    SurfaceLayerNode,
+    TaperedRoofNode,
+    TerrainDeclNode,
     parse_scene,
+)
+from mcblueprint.v2.roof import ResolvedRoofMaterials, generate_tapered_roof_cells
+from mcblueprint.v2.surface_layer import CompiledSurfaceLayer
+from mcblueprint.v2.terrain_decl import (
+    TerrainDeclSpec,
+    apply_terrain_density,
+    resolve_terrain_density,
+    terrain_world_bounds,
 )
 from mcblueprint.volume import EMPTY_ATTRIBUTES, BlockVolume, CellAttributes, RegionVolume
 
@@ -51,6 +64,7 @@ class CompiledOperation:
     match: tuple[BlockState, ...] | None
     attributes: CellAttributes
     on_conflict: str
+    stage: int = 3
 
     def apply(self, volume: BlockVolume | RegionVolume) -> None:
         if isinstance(volume, RegionVolume):
@@ -84,19 +98,94 @@ class CompiledOperation:
 
 
 @dataclass(frozen=True, slots=True)
+class CompiledTerrainOperation:
+    """簡潔地形宣言から導出済みの地形密度展開ステップ。"""
+
+    node_id: str
+    root_node_id: str
+    path: str
+    box: AABB
+    plan: TerrainDensity
+    minecraft_version: str
+    transform: Transform
+    attributes: CellAttributes
+    seed: int
+    on_conflict: str
+    stage: int = 1
+
+    def apply(self, volume: BlockVolume | RegionVolume) -> None:
+        if isinstance(volume, RegionVolume) and intersect(self.box, volume.region) is None:
+            return
+        apply_terrain_density(
+            plan=self.plan,
+            minecraft_version=self.minecraft_version,
+            volume=volume,
+            transform=self.transform,
+            attributes=self.attributes,
+            node_id=self.node_id,
+            path=self.path,
+            seed=self.seed,
+            on_conflict=self.on_conflict,
+        )
+
+
+CompiledStep = CompiledOperation | CompiledTerrainOperation | CompiledSurfaceLayer
+
+
+@dataclass(frozen=True, slots=True)
 class CompiledScene:
-    """展開・事前 bounds 検証済みの決定論的シーン。"""
+    """展開・事前 bounds 検証・5 段合成順確定済みの決定論的シーン。"""
 
     scene: SceneIR
-    operations: tuple[CompiledOperation, ...]
+    operations: tuple[CompiledStep, ...]
     bounds: AABB | None
     node_bounds: dict[str, AABB]
     diagnostics: tuple[Diagnostic, ...] = ()
 
     def execute(self, volume: BlockVolume | RegionVolume) -> None:
-        """コンパイル済み操作列を対象ボリュームへ順番に適用する。"""
-        for op in self.operations:
-            op.apply(volume)
+        """5 段合成順でコンパイル済み操作列を対象ボリュームへ適用する。"""
+        if isinstance(volume, BlockVolume):
+            scan_y = (self.bounds.min.y, self.bounds.max.y) if self.bounds is not None else None
+            for op in self.operations:
+                if isinstance(op, CompiledSurfaceLayer):
+                    op.apply(volume, source=volume, scan_y_bounds=scan_y)
+                else:
+                    op.apply(volume)
+            return
+
+        surface_indices = [
+            idx
+            for idx, op in enumerate(self.operations)
+            if isinstance(op, CompiledSurfaceLayer)
+            and intersect(op.box, volume.region) is not None
+        ]
+        if not surface_indices:
+            for op in self.operations:
+                if not isinstance(op, CompiledSurfaceLayer):
+                    op.apply(volume)
+            return
+
+        last_surface_idx = surface_indices[-1]
+        margin = min(4, len(surface_indices))
+        r = volume.region
+        full_min_y = min(r.min.y, self.bounds.min.y) if self.bounds is not None else r.min.y
+        full_max_y = max(r.max.y, self.bounds.max.y) if self.bounds is not None else r.max.y
+        halo_box = AABB(
+            Vec3(r.min.x - margin, full_min_y, r.min.z - margin),
+            Vec3(r.max.x + margin, full_max_y, r.max.z + margin),
+        )
+        halo_vol = RegionVolume(halo_box)
+        scan_y = (full_min_y, full_max_y)
+
+        for idx, op in enumerate(self.operations):
+            if isinstance(op, CompiledSurfaceLayer):
+                op.apply(volume, source=halo_vol, scan_y_bounds=scan_y)
+                if idx < last_surface_idx:
+                    op.apply(halo_vol, source=halo_vol, scan_y_bounds=scan_y)
+            else:
+                op.apply(volume)
+                if idx < last_surface_idx:
+                    op.apply(halo_vol)
 
 
 def _compose_local_transform(
@@ -118,7 +207,7 @@ def _merge_attributes(
 ) -> tuple[CellAttributes, str]:
     role = meta.role if meta.role is not None else parent.role
     reserved = meta.reserved if meta.reserved is not None else parent.reserved
-    owner = parent.owner
+    owner = meta.owner if meta.owner is not None else parent.owner
     if reserved is not None and owner is None:
         owner = meta.node_id
     attrs = CellAttributes(
@@ -155,7 +244,7 @@ class _Compiler:
             blockdata.load_block_data(scene.minecraft_version) if validate_blocks else None
         )
         self.errors: list[Diagnostic] = []
-        self.ops: list[CompiledOperation] = []
+        self.ops: list[CompiledStep] = []
         self.node_bounds: dict[str, AABB] = {}
 
     def _add_error(
@@ -219,7 +308,7 @@ class _Compiler:
         self._check_block_state(state, path, node_id)
         return state
 
-    def _emit(self, op: CompiledOperation) -> None:
+    def _emit(self, op: CompiledStep) -> None:
         if len(self.ops) >= self.max_expanded_ops:
             self._add_error(
                 "MAX_EXPANSION_EXCEEDED",
@@ -240,12 +329,20 @@ class _Compiler:
         palettes: Mapping[str, BlockState],
         parent_attrs: CellAttributes,
         parent_conflict: str,
+        parent_stage: int | None,
         root_node_id: str,
         path_prefix: str = "",
     ) -> None:
         meta = node.meta
         eff_path = f"{path_prefix}/{meta.path}" if path_prefix else meta.path
         eff_conflict = meta.on_conflict or parent_conflict
+        inherited_stage = meta.stage if meta.stage is not None else parent_stage
+        default_stage = (
+            1
+            if isinstance(node, TerrainDeclNode)
+            else (5 if isinstance(node, SurfaceLayerNode) else 3)
+        )
+        eff_stage = inherited_stage if inherited_stage is not None else default_stage
         attrs, _ = _merge_attributes(parent_attrs, meta, type(node).__name__)
 
         if isinstance(node, SetNode):
@@ -273,6 +370,7 @@ class _Compiler:
                         operation="set",
                     ),
                     on_conflict=eff_conflict,
+                    stage=eff_stage,
                 )
             )
             return
@@ -302,6 +400,7 @@ class _Compiler:
                         operation="fill",
                     ),
                     on_conflict=eff_conflict,
+                    stage=eff_stage,
                 )
             )
             return
@@ -336,6 +435,7 @@ class _Compiler:
                         operation="replace",
                     ),
                     on_conflict=eff_conflict,
+                    stage=eff_stage,
                 )
             )
             return
@@ -371,6 +471,7 @@ class _Compiler:
                         operation="carve",
                     ),
                     on_conflict=eff_conflict,
+                    stage=eff_stage,
                 )
             )
             return
@@ -404,6 +505,7 @@ class _Compiler:
                     palettes=merged_palettes,
                     parent_attrs=group_attrs,
                     parent_conflict=eff_conflict,
+                    parent_stage=inherited_stage,
                     root_node_id=root_node_id,
                     path_prefix=eff_path,
                 )
@@ -416,6 +518,7 @@ class _Compiler:
                 palettes=palettes,
                 parent_attrs=attrs,
                 parent_conflict=eff_conflict,
+                parent_stage=inherited_stage,
                 root_node_id=root_node_id,
                 eff_path=eff_path,
             )
@@ -428,6 +531,45 @@ class _Compiler:
                 palettes=palettes,
                 parent_attrs=attrs,
                 parent_conflict=eff_conflict,
+                parent_stage=inherited_stage,
+                root_node_id=root_node_id,
+                eff_path=eff_path,
+            )
+            return
+
+        if isinstance(node, TaperedRoofNode):
+            self._compile_tapered_roof(
+                node,
+                transform=transform,
+                palettes=palettes,
+                parent_attrs=attrs,
+                parent_conflict=eff_conflict,
+                stage=eff_stage,
+                root_node_id=root_node_id,
+                eff_path=eff_path,
+            )
+            return
+
+        if isinstance(node, TerrainDeclNode):
+            self._compile_terrain_decl(
+                node,
+                transform=transform,
+                parent_attrs=attrs,
+                parent_conflict=eff_conflict,
+                stage=eff_stage,
+                root_node_id=root_node_id,
+                eff_path=eff_path,
+            )
+            return
+
+        if isinstance(node, SurfaceLayerNode):
+            self._compile_surface_layer(
+                node,
+                transform=transform,
+                palettes=palettes,
+                parent_attrs=attrs,
+                parent_conflict=eff_conflict,
+                stage=eff_stage,
                 root_node_id=root_node_id,
                 eff_path=eff_path,
             )
@@ -441,6 +583,7 @@ class _Compiler:
         palettes: Mapping[str, BlockState],
         parent_attrs: CellAttributes,
         parent_conflict: str,
+        parent_stage: int | None,
         root_node_id: str,
         eff_path: str,
     ) -> None:
@@ -474,6 +617,7 @@ class _Compiler:
                     palettes=palettes,
                     parent_attrs=parent_attrs,
                     parent_conflict=parent_conflict,
+                    parent_stage=parent_stage,
                     root_node_id=root_node_id,
                     path_prefix=f"{eff_path}#radial[{idx}]",
                 )
@@ -486,6 +630,7 @@ class _Compiler:
         palettes: Mapping[str, BlockState],
         parent_attrs: CellAttributes,
         parent_conflict: str,
+        parent_stage: int | None,
         root_node_id: str,
         eff_path: str,
     ) -> None:
@@ -607,6 +752,7 @@ class _Compiler:
                     palettes=palettes,
                     parent_attrs=parent_attrs,
                     parent_conflict=parent_conflict,
+                    parent_stage=parent_stage,
                     root_node_id=root_node_id,
                     path_prefix=f"{eff_path}#{tag}",
                 )
@@ -654,6 +800,255 @@ class _Compiler:
         if node.corner_end_width > 0:
             emit_children(node.corner_end, node.total_length - node.corner_end_width, "corner_end")
 
+    def _compile_tapered_roof(
+        self,
+        node: TaperedRoofNode,
+        *,
+        transform: Transform,
+        palettes: Mapping[str, BlockState],
+        parent_attrs: CellAttributes,
+        parent_conflict: str,
+        stage: int,
+        root_node_id: str,
+        eff_path: str,
+    ) -> None:
+        nid = node.meta.node_id
+        full = self._resolve_ref(
+            node.materials.full, palettes, f"{eff_path}.materials.full", nid
+        )
+        stairs = (
+            self._resolve_ref(
+                node.materials.stairs, palettes, f"{eff_path}.materials.stairs", nid
+            )
+            if node.materials.stairs is not None
+            else None
+        )
+        slab = (
+            self._resolve_ref(node.materials.slab, palettes, f"{eff_path}.materials.slab", nid)
+            if node.materials.slab is not None
+            else None
+        )
+        ridge = (
+            self._resolve_ref(node.materials.ridge, palettes, f"{eff_path}.materials.ridge", nid)
+            if node.materials.ridge is not None
+            else None
+        )
+        gable_wall = (
+            self._resolve_ref(
+                node.materials.gable_wall, palettes, f"{eff_path}.materials.gableWall", nid
+            )
+            if node.materials.gable_wall is not None
+            else None
+        )
+        if full is None:
+            return
+        if node.materials.stairs is not None and stairs is None:
+            return
+        if node.materials.slab is not None and slab is None:
+            return
+        if node.materials.ridge is not None and ridge is None:
+            return
+        if node.materials.gable_wall is not None and gable_wall is None:
+            return
+
+        cells = generate_tapered_roof_cells(
+            footprint=node.footprint,
+            style=node.style,
+            width=node.width,
+            depth=node.depth,
+            radius=node.radius,
+            overhang=node.overhang,
+            slope=node.slope,
+            height=node.height,
+            curve=node.curve,
+            ridge_axis=node.ridge_axis,
+            profile=node.profile,
+            materials=ResolvedRoofMaterials(
+                full=full,
+                stairs=stairs,
+                slab=slab,
+                ridge=ridge,
+                gable_wall=gable_wall,
+            ),
+        )
+
+        local_tf = _compose_local_transform(
+            origin=node.origin,
+            rotation=node.rotation,
+            mirror=node.mirror,
+            mirror_at=node.mirror_at,
+            pivot=node.pivot,
+        )
+        next_tf = local_tf.then(transform)
+        roof_attrs = CellAttributes(
+            role=parent_attrs.role or "roof",
+            element=nid,
+            face=parent_attrs.face,
+            reserved=parent_attrs.reserved,
+            owner=parent_attrs.owner,
+            source=eff_path,
+            operation="tapered_roof",
+        )
+        checked_states: set[BlockState] = set()
+        for local_pos, local_state in cells:
+            world_pos = next_tf.apply(local_pos)
+            world_state = next_tf.apply_state(local_state)
+            if world_state not in checked_states:
+                self._check_block_state(world_state, eff_path, nid)
+                checked_states.add(world_state)
+            self._emit(
+                CompiledOperation(
+                    kind="set",
+                    node_id=nid,
+                    root_node_id=root_node_id,
+                    path=eff_path,
+                    box=AABB(world_pos, world_pos),
+                    state=world_state,
+                    match=None,
+                    attributes=roof_attrs,
+                    on_conflict=parent_conflict,
+                    stage=stage,
+                )
+            )
+
+    def _compile_terrain_decl(
+        self,
+        node: TerrainDeclNode,
+        *,
+        transform: Transform,
+        parent_attrs: CellAttributes,
+        parent_conflict: str,
+        stage: int,
+        root_node_id: str,
+        eff_path: str,
+    ) -> None:
+        nid = node.meta.node_id
+        local_bounds = AABB.of(node.start, node.end)
+        eff_seed = node.seed if node.seed is not None else self.scene.seed
+        spec = TerrainDeclSpec(
+            bounds=local_bounds,
+            kind=node.kind,
+            seed=eff_seed,
+            amplitude=node.amplitude,
+            roughness=node.roughness,
+            erosion=node.erosion,
+            caves=node.caves,
+            water_level=node.water_level,
+            vegetation=node.vegetation,
+            noise_scale=node.noise_scale,
+            noise_octaves=node.noise_octaves,
+            noise_persistence=node.noise_persistence,
+            overhangs=node.overhangs,
+            arches=node.arches,
+            main_cave=node.main_cave,
+            entrances=node.entrances,
+            clearance=node.clearance,
+        )
+        try:
+            plan = resolve_terrain_density(spec, self.scene.minecraft_version)
+        except BlueprintError as exc:
+            self._add_error("TERRAIN_PLAN_ERROR", eff_path, str(exc), node_id=nid)
+            return
+
+        world_box = terrain_world_bounds(node.start, node.end, transform)
+        terrain_attrs = CellAttributes(
+            role=parent_attrs.role,
+            element=nid,
+            face=parent_attrs.face,
+            reserved=parent_attrs.reserved,
+            owner=parent_attrs.owner,
+            source=eff_path,
+            operation="terrain_decl",
+        )
+        self._emit(
+            CompiledTerrainOperation(
+                node_id=nid,
+                root_node_id=root_node_id,
+                path=eff_path,
+                box=world_box,
+                plan=plan,
+                minecraft_version=self.scene.minecraft_version,
+                transform=transform,
+                attributes=terrain_attrs,
+                seed=eff_seed,
+                on_conflict=parent_conflict,
+                stage=stage,
+            )
+        )
+
+    def _compile_surface_layer(
+        self,
+        node: SurfaceLayerNode,
+        *,
+        transform: Transform,
+        palettes: Mapping[str, BlockState],
+        parent_attrs: CellAttributes,
+        parent_conflict: str,
+        stage: int,
+        root_node_id: str,
+        eff_path: str,
+    ) -> None:
+        nid = node.meta.node_id
+        resolved = self._resolve_ref(node.block_ref, palettes, eff_path, nid)
+        on_states: tuple[BlockState, ...] | None = None
+        if node.on_blocks is not None:
+            on_list: list[BlockState] = []
+            for idx, ref in enumerate(node.on_blocks):
+                st = self._resolve_ref(ref, palettes, f"{eff_path}.onBlocks[{idx}]", nid)
+                if st is not None:
+                    on_list.append(transform.apply_state(st))
+            if len(on_list) != len(node.on_blocks):
+                return
+            on_states = tuple(on_list)
+        exclude_list: list[BlockState] = []
+        for idx, ref in enumerate(node.exclude_blocks):
+            st = self._resolve_ref(ref, palettes, f"{eff_path}.excludeBlocks[{idx}]", nid)
+            if st is not None:
+                exclude_list.append(transform.apply_state(st))
+        if resolved is None or len(exclude_list) != len(node.exclude_blocks):
+            return
+
+        world_box = transform.bounds(AABB.of(node.start, node.end))
+        state = transform.apply_state(resolved)
+        eff_seed = node.seed if node.seed is not None else self.scene.seed
+        eff_conflict = (
+            node.meta.on_conflict
+            if node.meta.on_conflict is not None
+            else ("skip" if node.skip_reserved else parent_conflict)
+        )
+        surface_attrs = CellAttributes(
+            role=parent_attrs.role or "surface.layer",
+            element=nid,
+            face=parent_attrs.face,
+            reserved=parent_attrs.reserved,
+            owner=parent_attrs.owner,
+            source=eff_path,
+            operation="surface_layer",
+        )
+        self._emit(
+            CompiledSurfaceLayer(
+                node_id=nid,
+                root_node_id=root_node_id,
+                path=eff_path,
+                box=world_box,
+                state=state,
+                placement=node.placement,
+                min_y=node.min_y,
+                max_y=node.max_y,
+                min_slope=node.min_slope,
+                max_slope=node.max_slope,
+                require_sky_visible=node.require_sky_visible,
+                on_blocks=on_states,
+                exclude_blocks=tuple(exclude_list),
+                density=node.density,
+                seed=eff_seed,
+                skip_reserved=node.skip_reserved,
+                attributes=surface_attrs,
+                on_conflict=eff_conflict,
+                stage=stage,
+            )
+        )
+
     def compile(self) -> CompiledScene:
         # ルートパレットのブロック状態を事前検証
         for pkey, pstate in self.scene.palette.items():
@@ -666,6 +1061,7 @@ class _Compiler:
                 palettes=self.scene.palette,
                 parent_attrs=EMPTY_ATTRIBUTES,
                 parent_conflict="error",
+                parent_stage=None,
                 root_node_id=node.meta.node_id,
             )
 
@@ -727,9 +1123,11 @@ class _Compiler:
         if self.errors:
             raise SceneValidationError(self.errors)
 
+        # 5 段空間合成順（1:地形基盤 -> 2:造成/堀/水域 -> 3:建築構造 -> 4:装飾/開口 -> 5:条件表層）
+        ordered_ops = tuple(sorted(self.ops, key=lambda op: op.stage))
         return CompiledScene(
             scene=self.scene,
-            operations=tuple(self.ops),
+            operations=ordered_ops,
             bounds=total_bounds,
             node_bounds=dict(self.node_bounds),
         )
