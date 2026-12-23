@@ -487,3 +487,44 @@ I から参照する要求と case ID は、城「中世風の巨大な城を設
 
 - Minecraft 実機での貼付・外観確認は任意とする。未実施の場合は記録上「未実施」を明記し、未実施の記録からゲーム内の外観・向き・歩行性を推定しない。
 - NFR6（内蔵 GPU 搭載端末での 3D viewer 表示性能）は、対象となる内蔵 GPU 実機が利用可能な場合のみ追加測定を実施する。ヘッドレス Chromium（SwiftShader 等）の測定結果から内蔵 GPU 環境での達成を推定しない。
+
+## モデル性能実験（Issue #285）
+
+承認された実験条件に基づき実 API で 3 群のモデル比較実験を実行し、使用量記録を
+[usage.json](../evaluation/records/usage.json)、NFR2b の 4 区間時間記録を
+[nfr-model-experiment.json](../evaluation/records/nfr-model-experiment.json) に保存した。
+最終集計は `python scripts/aggregate_usage.py evaluation/records/usage.json --timings evaluation/records/nfr-model-experiment.json`
+が終了コード 0 で通過することを確認している。
+
+### 実行条件と消費実績
+
+- **API・モデル**：Vertex AI（Gemini 4 シリーズ）。主比較（`baseline-blueprint` / `buildspec`）は `gemini-4-neon`（`effort: default`）、小型モデル群（`small-model-buildspec`）は `gemini-helium`（`effort: default`）。思考トークン（`thoughtsTokenCount`）は出力トークンへ加算して計上した。
+- **プロンプト条件**：[final-evaluation.json](../evaluation/cases/final-evaluation.json) の主要 5 課題（`castle-medieval`、`town-medieval`、`terrain-mountain-relief-eroded`、`underground-city-medieval`、`single-house`）を `medium`・`seed: 42`・直列最大 3 ターンで実行。`buildspec`・`small-model-buildspec` の 2 群には `.agents/skills/minecraft-blueprint/SKILL.md` を組み込んだ。HTTP 429 に対してはバックオフ再試行を適用した。
+- **消費実績**：正本記録上は 40 API calls / 推定費用 `$8.1299`（うち BuildSpec 2 群の再実行分 30 calls / `$1.7657`）。過去破棄・未記録分を含む実累計は 88 calls / 約 `$14.17〜$14.67` であり、承認上限（90 calls / `$25.00`）内に収めた。
+- **ハーネス副次修正**：`scripts/run_model_evaluation.py` に Vertex AI Bearer 認証・思考トークン加算・`SKILL.md` 組込み・429 リトライ・`mcblueprint make` 実行時の `--set preview.enabled=false` 指定を追加した。
+
+### 群別集計結果（`aggregate_usage.py` 実測）
+
+制作モードは全群 `single-use`。費用は単価表からの `estimated`（USD）、トークン・呼出回数・経過時間は `measured`。
+
+| 比較群 | モデル | 試行数 | 呼出数 | 機械成功 | 受理成果 (`accepted`) | 入力 token | 出力 token | 入出力合計 | 推定費用 (USD) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `baseline-blueprint` | `gemini-4-neon` | 10 | 10 | 5 | 4 | 36,897 | 416,902 | 453,799 | 6.364221 |
+| `buildspec` | `gemini-4-neon` | 15 | 15 | 0 | 0 | 16,868 | 85,344 | 102,212 | 1.330764 |
+| `small-model-buildspec` | `gemini-helium` | 15 | 15 | 0 | 0 | 16,937 | 54,600 | 71,537 | 0.434906 |
+
+`baseline-blueprint` の受理成果 1 件あたり（全 10 試行を分子、受理 4 件を分母）は、入力 `9,224.25` token、出力 `104,225.5` token（入出力計 `113,449.75` token）、推定費用 `$1.591055`、経過時間 `867.894` 秒だった。
+
+### NFR2b・NFR4・NFR5 の合否判定（要件緩和なし）
+
+| 要件 | 判定 | 根拠と原因 |
+| --- | --- | --- |
+| **NFR2b**（総時間 50% 以下） | **未達**（`insufficient-data`） | `baseline-blueprint` は 4 課題で 4 区間時間（367.972〜969.093 秒）を確定したが、`buildspec` 群の受理成果が 0 件のため比較対象不足。詳細は [PERFORMANCE.md](PERFORMANCE.md) を参照。 |
+| **NFR4**（受理成果あたり入出力 token 50% 以上削減） | **未達**（`insufficient-data`） | `baseline-blueprint` は受理 4 件（1 件あたり入出力計 113,449.75 token）だが、`buildspec` 群は全 5 課題が Resolve 段階のスキーマ診断で未通過となり受理成果 0 件のため比較対象不足。 |
+| **NFR5**（小型モデルでの受理成果生成） | **未達**（`insufficient-data`） | `small-model-buildspec`（`gemini-helium`）は記録上、受理成果 0 件（全 15 試行 `failure`・`unknown`）。 |
+
+### 課題別の状況と補記
+
+- **`baseline-blueprint`**：全 5 課題が 2 ターン目で機械検証・`.schem` 出力・初回 3D 表示計測を通過した。固定 3 視点（`iso` / `front` / `top`）の 3D 静止画に対するユーザー目視確認で 4 課題（`castle-medieval`、`town-medieval`、`terrain-mountain-relief-eroded`、`underground-city-medieval`）を `accepted` と確定した。`single-house` は SwiftShader 描画エラーにより静止画未出力のため、規約に従いユーザー未確認（`unknown`）のまま保持し受理成果へ計上していない。
+- **`buildspec`**：5 課題すべてが 3 ターン以内に BuildSpec の Resolve 段階スキーマ診断（未知のトップレベル項目、`features` の配列誤記や未知キー、`size` の文字列指定など）を解消できず、機械検証 0/5・受理成果 0 件に終わった。
+- **`small-model-buildspec`**：4 課題は Resolve 段階スキーマ診断で未通過だった。`single-house` のみ 3 ターン目で生成および機械評価 `STATUS passed`・`.schem` 出力まで到達したが、当時のハーネスが `mcblueprint make` の既定 3D プレビュー起動を抑止していなかったためプレビュー待機で子プロセスが終了し、記録上は `failure` となった（記録された生成時間 1,246.58 秒／待機含む 1,247.91 秒は待機時間を含むため性能実測値として使用しない）。なお、同試行の `buildspec.json` を `--set preview.enabled=false` で独立再検証したところ正常終了し、実験時に出力された `.schem` からの 3 視点静止画はユーザー目視確認でも問題なかったが、実験時と再生成後の `.schem` バイト列は一致しない。この独立再検証は正規実験の記録を置き換えるものではなく、NFR5 は未達のままとする。
