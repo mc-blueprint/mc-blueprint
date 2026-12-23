@@ -1,0 +1,146 @@
+formatVersion: 1
+style: japanese
+idioms:
+  - id: japanese.shoji_recessed_window
+    category: window
+    summary: 後退した障子・ガラス面と上下の敷居ハーフ・鴨居階段で構成する和風窓
+    styles: [japanese]
+    min_bay_width: 3
+    min_height: 4
+    occupied_cells:
+      bounds: [[-1, 0, -1], [1, 3, 0]]
+      parts:
+        - role: sill
+          bounds: [[-1, 0, 0], [1, 0, 0]]
+          block_hint: slab[type=top]
+        - role: glazing
+          bounds: [[-1, 1, -1], [1, 2, -1]]
+          block_hint: glass_pane
+        - role: lintel
+          bounds: [[-1, 3, 0], [1, 3, 0]]
+          block_hint: stairs[half=bottom]
+    clearance:
+      opening_width: 3
+      opening_height: 2
+    fallback_when_narrow:
+      max_bay_width: 2
+      suggestion: 幅1の縦長後退ガラス板と上下の無装飾枠へ縮退する
+    related_modules:
+      - japanese.engawa_bay
+
+  - id: japanese.koushi_shutter_screen
+    category: shutter
+    summary: 開口両脇に開いた木製トラップドアを配して格子戸・雨戸を表現する鎧戸
+    styles: [japanese]
+    min_bay_width: 3
+    min_height: 3
+    occupied_cells:
+      bounds: [[-1, 0, -1], [1, 2, 0]]
+      parts:
+        - role: glazing
+          bounds: [[0, 0, -1], [0, 1, -1]]
+          block_hint: glass_pane
+        - role: left_shutter
+          bounds: [[-1, 0, 0], [-1, 1, 0]]
+          block_hint: trapdoor[open=true]
+        - role: right_shutter
+          bounds: [[1, 0, 0], [1, 1, 0]]
+          block_hint: trapdoor[open=true]
+        - role: transom
+          bounds: [[-1, 2, 0], [1, 2, 0]]
+          block_hint: slab[type=top]
+    clearance:
+      opening_width: 1
+      opening_height: 2
+    fallback_when_narrow:
+      max_bay_width: 2
+      suggestion: 両脇の雨戸を省き、後退ガラス板のみにする
+
+  - id: japanese.engawa_opening
+    category: window
+    summary: 開口前に下付きハーフの縁側床を張り出した和風ベイ構成
+    styles: [japanese]
+    min_bay_width: 3
+    min_height: 4
+    occupied_cells:
+      bounds: [[-1, 0, 0], [1, 3, 2]]
+      parts:
+        - role: floor_base
+          bounds: [[-1, 0, 0], [1, 0, 0]]
+          block_hint: full
+        - role: engawa_deck
+          bounds: [[-1, 1, 1], [1, 1, 2]]
+          block_hint: slab[type=bottom]
+        - role: upper_transom
+          bounds: [[-1, 3, 0], [1, 3, 0]]
+          block_hint: slab[type=top]
+    clearance:
+      opening_width: 3
+      opening_height: 2
+    fallback_when_narrow:
+      max_bay_width: 2
+      suggestion: 縁側の張り出し奥行きを1ブロックへ縮小し、単窓構成にする
+    related_modules:
+      - japanese.engawa_bay
+
+  - id: japanese.genkan_entrance
+    category: entrance
+    summary: 踏石の段差・通行開口・張り出し庇を組み合わせた和風玄関
+    styles: [japanese]
+    min_bay_width: 3
+    min_height: 4
+    occupied_cells:
+      bounds: [[-1, 0, 0], [1, 3, 2]]
+      parts:
+        - role: threshold
+          bounds: [[-1, 0, 0], [1, 0, 0]]
+          block_hint: full
+        - role: entry_canopy
+          bounds: [[-1, 3, 0], [1, 3, 2]]
+          block_hint: slab[type=bottom]
+    clearance:
+      opening_width: 1
+      opening_height: 2
+    fallback_when_narrow:
+      max_bay_width: 2
+      suggestion: 開口幅を1×2に保ち、庇の張り出しを1ブロックへ縮める
+    related_modules:
+      - japanese.genkan_entry
+
+  - id: japanese.noki_deep_eave
+    category: eave
+    summary: 壁上から垂木受けと軒階段を屋外側へ張り出す和風軒庇
+    styles: [japanese]
+    min_bay_width: 3
+    min_height: 2
+    occupied_cells:
+      bounds: [[-1, 0, 0], [1, 1, 1]]
+      parts:
+        - role: wall_plate
+          bounds: [[-1, 0, 0], [1, 0, 0]]
+          block_hint: full
+        - role: eave_overhang
+          bounds: [[-1, 1, 0], [1, 1, 1]]
+          block_hint: stairs[half=bottom]
+    related_modules:
+      - japanese.noki_eave
+      - japanese.kawara_eave
+
+  - id: japanese.balustrade_rail
+    category: decoration
+    summary: 縁側・回廊端にフェンスと親柱を配する和風高欄・欄干
+    styles: [japanese]
+    min_bay_width: 3
+    min_height: 2
+    occupied_cells:
+      bounds: [[-1, 0, 0], [1, 1, 0]]
+      parts:
+        - role: deck_edge
+          bounds: [[-1, 0, 0], [1, 0, 0]]
+          block_hint: slab[type=top]
+        - role: railing
+          bounds: [[-1, 1, 0], [1, 1, 0]]
+          block_hint: fence
+    fallback_when_narrow:
+      max_bay_width: 2
+      suggestion: 親柱を省き、連続フェンスのみで欄干を構成する

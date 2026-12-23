@@ -19,6 +19,7 @@ classifiers = [
   "Topic :: Games/Entertainment",
 ]
 dependencies = [
+  "mcp>=1.30,<2",
   "numpy>=1.26",
   "pyfastnoiselite==0.0.7",
   "nbtlib>=2.0",

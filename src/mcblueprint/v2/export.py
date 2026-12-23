@@ -10,7 +10,7 @@ import hashlib
 import json
 import tempfile
 from collections.abc import Iterator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Literal
 
@@ -200,6 +200,7 @@ def iter_compiled_regions(
 def export_v2_scene(
     scene_or_compiled: CompiledScene | SceneIR | Mapping[str, Any],
     *,
+    verified_volume: BlockVolume | None = None,
     schem_path: str | Path | None = None,
     litematic_path: str | Path | None = None,
     scene_path: str | Path | None = None,
@@ -221,7 +222,8 @@ def export_v2_scene(
 
     1 回のストリーミング展開で複数形式を出力でき、``scene.json.gz`` は既存
     ``scene.schema.json``（v1）へ厳密準拠し、各セルの ``nodeId`` を ``sources[].element``
-    へ対応付ける。
+    へ対応付ける。修復・状態解決済みの場合は、同じシーンの verified_volume を
+    渡すと再展開せず、その実寸と最終状態を全形式で共有する。
     """
     if schem_path is None and litematic_path is None and scene_path is None:
         raise BlueprintError(
@@ -237,6 +239,8 @@ def export_v2_scene(
             max_scene_size=max_scene_size,
         )
     )
+    if verified_volume is not None:
+        compiled = replace(compiled, bounds=verified_volume.bounds())
     if compiled.bounds is None:
         raise BlueprintError("出力対象のブロックがありません")
 
@@ -273,9 +277,15 @@ def export_v2_scene(
         ) as tmp:
             tmp_dir = Path(tmp)
             cells_spool = RegionSpool(tmp_dir / "cells", compiled.bounds)
-            regions = iter_compiled_regions(
-                compiled, region_size=region_size, bounds=compiled.bounds
-            )
+            if verified_volume is None:
+                regions = iter_compiled_regions(
+                    compiled, region_size=region_size, bounds=compiled.bounds
+                )
+            else:
+                region = RegionVolume(compiled.bounds)
+                for pos, state in verified_volume:
+                    region.set(pos, state, verified_volume.attributes(pos))
+                regions = iter([CompiledRegion(compiled.bounds, region)])
             source_spool_path = tmp_dir / "sources"
             if out_scene is not None:
                 regions = capture_sources(

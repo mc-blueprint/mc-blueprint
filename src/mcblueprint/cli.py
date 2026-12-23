@@ -99,6 +99,14 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     subparsers = parser.add_subparsers(dest="command", metavar="<command>")
+    mcp = subparsers.add_parser("mcp", help="v2 MCP サーバーを起動")
+    mcp.add_argument("--transport", choices=("stdio", "streamable-http"), default="stdio")
+    mcp.add_argument("--host", default="127.0.0.1")
+    mcp.add_argument("--port", type=int, default=8000)
+    mcp.add_argument("--state-dir", type=Path, default=Path(".mcblueprint/state"))
+    mcp.add_argument("--export-dir", type=Path, default=Path(".mcblueprint/exports"))
+    mcp.add_argument("--bearer-token-env", default="MCBLUEPRINT_MCP_TOKEN",
+                     help="HTTP 認証トークンを格納した環境変数名")
 
     validate_parser = subparsers.add_parser(
         "validate", help="check a blueprint and report every problem"
@@ -425,6 +433,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.print_help()
         return EXIT_USAGE_ERROR
     commands = {
+        "mcp": _run_mcp,
         "validate": _run_validate,
         "traverse": _run_traverse,
         "build": _run_build,
@@ -456,6 +465,21 @@ def main(argv: Sequence[str] | None = None) -> int:
     except BlueprintError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return EXIT_USAGE_ERROR
+
+
+def _run_mcp(args: argparse.Namespace, out: TextIO) -> int:
+    import os
+
+    from mcblueprint.v2 import create_mcp_server
+
+    remote = args.transport == "streamable-http"
+    token = os.environ.get(args.bearer_token_env) if remote else None
+    server = create_mcp_server(
+        args.state_dir, args.export_dir, host=args.host, port=args.port,
+        bearer_token=token, transport=args.transport,
+    )
+    server.run(transport=args.transport)
+    return EXIT_OK
 
 
 def _run_render(args: argparse.Namespace, out: TextIO) -> int:
