@@ -1,0 +1,293 @@
+{
+  "formatVersion": 2,
+  "minecraftVersion": "1.21.11",
+  "seed": 17,
+  "size": [51, 32, 51],
+  "palette": {
+    "water": "minecraft:water",
+    "hill_stone": "minecraft:stone",
+    "grass": "minecraft:grass_block",
+    "wall": "minecraft:stone_bricks",
+    "battlement": "minecraft:stone_brick_wall",
+    "bridge": "minecraft:spruce_planks",
+    "roof_full": "minecraft:bricks",
+    "roof_stairs": "minecraft:brick_stairs",
+    "roof_slab": "minecraft:brick_slab",
+    "roof_ridge": "minecraft:dark_oak_fence",
+    "flag": "minecraft:red_wool"
+  },
+  "nodes": [
+    {
+      "type": "fill",
+      "nodeId": "castle_moat",
+      "from": [1, 0, 1],
+      "to": [49, 1, 49],
+      "palette": "water",
+      "stage": "grading_water"
+    },
+    {
+      "type": "fill",
+      "nodeId": "castle_hill_stone",
+      "from": [6, 0, 6],
+      "to": [44, 2, 44],
+      "palette": "hill_stone",
+      "stage": "grading_water"
+    },
+    {
+      "type": "fill",
+      "nodeId": "castle_courtyard",
+      "from": [9, 3, 9],
+      "to": [41, 5, 41],
+      "palette": "grass",
+      "stage": "grading_water"
+    },
+    {
+      "type": "fill",
+      "nodeId": "castle_bridge",
+      "from": [24, 2, 1],
+      "to": [26, 3, 12],
+      "palette": "bridge"
+    },
+    {
+      "type": "span_layout",
+      "nodeId": "north_curtain_wall",
+      "origin": [13, 6, 13],
+      "axis": "x",
+      "totalLength": 25,
+      "cornerStartWidth": 3,
+      "cornerEndWidth": 3,
+      "bayWidth": 3,
+      "separatorWidth": 1,
+      "remainderPolicy": "reject",
+      "bay": [
+        {"type": "fill", "from": [0, 0, 0], "to": [2, 6, 0], "palette": "wall"},
+        {"type": "set", "position": [0, 7, 0], "palette": "wall"},
+        {"type": "set", "position": [2, 7, 0], "palette": "wall"}
+      ],
+      "separatorPost": [
+        {"type": "fill", "from": [0, 0, 0], "to": [0, 6, 0], "palette": "wall"}
+      ],
+      "slotOverrides": {
+        "center": [
+          {"type": "fill", "from": [0, 4, 0], "to": [2, 7, 0], "palette": "wall"},
+          {"type": "carve", "from": [0, 0, 0], "to": [2, 3, 0]}
+        ]
+      }
+    },
+    {
+      "type": "span_layout",
+      "nodeId": "south_curtain_wall",
+      "origin": [13, 6, 37],
+      "axis": "x",
+      "totalLength": 25,
+      "cornerStartWidth": 3,
+      "cornerEndWidth": 3,
+      "bayWidth": 3,
+      "separatorWidth": 1,
+      "remainderPolicy": "reject",
+      "bay": [
+        {"type": "fill", "from": [0, 0, 0], "to": [2, 6, 0], "palette": "wall"},
+        {"type": "set", "position": [0, 7, 0], "palette": "wall"},
+        {"type": "set", "position": [2, 7, 0], "palette": "wall"}
+      ],
+      "separatorPost": [
+        {"type": "fill", "from": [0, 0, 0], "to": [0, 6, 0], "palette": "wall"}
+      ]
+    },
+    {
+      "type": "span_layout",
+      "nodeId": "west_curtain_wall",
+      "origin": [13, 6, 13],
+      "axis": "z",
+      "totalLength": 25,
+      "cornerStartWidth": 3,
+      "cornerEndWidth": 3,
+      "bayWidth": 3,
+      "separatorWidth": 1,
+      "remainderPolicy": "reject",
+      "bay": [
+        {"type": "fill", "from": [0, 0, 0], "to": [0, 6, 2], "palette": "wall"},
+        {"type": "set", "position": [0, 7, 0], "palette": "wall"},
+        {"type": "set", "position": [0, 7, 2], "palette": "wall"}
+      ],
+      "separatorPost": [
+        {"type": "fill", "from": [0, 0, 0], "to": [0, 6, 0], "palette": "wall"}
+      ]
+    },
+    {
+      "type": "span_layout",
+      "nodeId": "east_curtain_wall",
+      "origin": [37, 6, 13],
+      "axis": "z",
+      "totalLength": 25,
+      "cornerStartWidth": 3,
+      "cornerEndWidth": 3,
+      "bayWidth": 3,
+      "separatorWidth": 1,
+      "remainderPolicy": "reject",
+      "bay": [
+        {"type": "fill", "from": [0, 0, 0], "to": [0, 6, 2], "palette": "wall"},
+        {"type": "set", "position": [0, 7, 0], "palette": "wall"},
+        {"type": "set", "position": [0, 7, 2], "palette": "wall"}
+      ],
+      "separatorPost": [
+        {"type": "fill", "from": [0, 0, 0], "to": [0, 6, 0], "palette": "wall"}
+      ]
+    },
+    {
+      "type": "group",
+      "nodeId": "corner_tower_nw",
+      "origin": [13, 6, 13],
+      "children": [
+        {
+          "type": "radial_place",
+          "center": [0, 0, 0],
+          "radius": 3,
+          "count": 24,
+          "facingMode": "none",
+          "children": [
+            {"type": "fill", "from": [0, 0, 0], "to": [0, 10, 0], "palette": "wall"}
+          ]
+        },
+        {
+          "type": "tapered_roof",
+          "footprint": "circle",
+          "style": "cone",
+          "origin": [0, 11, 0],
+          "radius": 3,
+          "overhang": 1,
+          "height": 5,
+          "materials": {
+            "full": {"palette": "roof_full"},
+            "stairs": {"palette": "roof_stairs"},
+            "slab": {"palette": "roof_slab"},
+            "ridge": {"palette": "roof_ridge"}
+          }
+        }
+      ]
+    },
+    {
+      "type": "group",
+      "nodeId": "corner_tower_ne",
+      "origin": [37, 6, 13],
+      "children": [
+        {
+          "type": "radial_place",
+          "center": [0, 0, 0],
+          "radius": 3,
+          "count": 24,
+          "facingMode": "none",
+          "children": [
+            {"type": "fill", "from": [0, 0, 0], "to": [0, 10, 0], "palette": "wall"}
+          ]
+        },
+        {
+          "type": "tapered_roof",
+          "footprint": "circle",
+          "style": "cone",
+          "origin": [0, 11, 0],
+          "radius": 3,
+          "overhang": 1,
+          "height": 5,
+          "materials": {
+            "full": {"palette": "roof_full"},
+            "stairs": {"palette": "roof_stairs"},
+            "slab": {"palette": "roof_slab"},
+            "ridge": {"palette": "roof_ridge"}
+          }
+        }
+      ]
+    },
+    {
+      "type": "group",
+      "nodeId": "corner_tower_sw",
+      "origin": [13, 6, 37],
+      "children": [
+        {
+          "type": "radial_place",
+          "center": [0, 0, 0],
+          "radius": 3,
+          "count": 24,
+          "facingMode": "none",
+          "children": [
+            {"type": "fill", "from": [0, 0, 0], "to": [0, 10, 0], "palette": "wall"}
+          ]
+        },
+        {
+          "type": "tapered_roof",
+          "footprint": "circle",
+          "style": "cone",
+          "origin": [0, 11, 0],
+          "radius": 3,
+          "overhang": 1,
+          "height": 5,
+          "materials": {
+            "full": {"palette": "roof_full"},
+            "stairs": {"palette": "roof_stairs"},
+            "slab": {"palette": "roof_slab"},
+            "ridge": {"palette": "roof_ridge"}
+          }
+        }
+      ]
+    },
+    {
+      "type": "group",
+      "nodeId": "corner_tower_se",
+      "origin": [37, 6, 37],
+      "children": [
+        {
+          "type": "radial_place",
+          "center": [0, 0, 0],
+          "radius": 3,
+          "count": 24,
+          "facingMode": "none",
+          "children": [
+            {"type": "fill", "from": [0, 0, 0], "to": [0, 10, 0], "palette": "wall"}
+          ]
+        },
+        {
+          "type": "tapered_roof",
+          "footprint": "circle",
+          "style": "cone",
+          "origin": [0, 11, 0],
+          "radius": 3,
+          "overhang": 1,
+          "height": 5,
+          "materials": {
+            "full": {"palette": "roof_full"},
+            "stairs": {"palette": "roof_stairs"},
+            "slab": {"palette": "roof_slab"},
+            "ridge": {"palette": "roof_ridge"}
+          }
+        }
+      ]
+    },
+    {
+      "type": "group",
+      "nodeId": "castle_keep",
+      "origin": [20, 6, 20],
+      "children": [
+        {"type": "fill", "from": [0, 0, 0], "to": [10, 10, 10], "palette": "wall"},
+        {"type": "carve", "from": [1, 0, 1], "to": [9, 9, 9]},
+        {
+          "type": "tapered_roof",
+          "footprint": "rect",
+          "style": "hip",
+          "origin": [0, 11, 0],
+          "width": 11,
+          "depth": 11,
+          "overhang": 1,
+          "height": 6,
+          "materials": {
+            "full": {"palette": "roof_full"},
+            "stairs": {"palette": "roof_stairs"},
+            "slab": {"palette": "roof_slab"},
+            "ridge": {"palette": "roof_ridge"}
+          }
+        },
+        {"type": "fill", "from": [5, 17, 5], "to": [5, 22, 5], "palette": "roof_ridge"},
+        {"type": "fill", "from": [6, 20, 5], "to": [8, 21, 5], "palette": "flag"}
+      ]
+    }
+  ]
+}
