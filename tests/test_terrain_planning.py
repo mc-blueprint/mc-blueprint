@@ -95,8 +95,7 @@ def test_zero_settings_and_partitioned_generation(tmp_path):
     assert "ground" not in roles
 
 
-@pytest.mark.parametrize("target", ("support", "right_support", "opening", "exterior_near",
-                                   "exterior_far"))
+@pytest.mark.parametrize("target", ("support", "right_support", "opening", "opening_far"))
 def test_terrain_make_rejects_destroyed_shape(tmp_path, target):
     raw = terrain_spec()
     result = plan_buildspec(resolve_buildspec(raw, project_dir=tmp_path))
@@ -110,9 +109,10 @@ def test_terrain_make_rejects_destroyed_shape(tmp_path, target):
         points = points[points[:, 2] == density.arch.max.x]
     y, z, x = points[0]
     if not support:
-        z = {"opening": density.arch.min.z, "exterior_near": box.min.z,
-             "exterior_far": box.max.z}[target]
+        z = {"opening": density.arch.min.z, "opening_far": density.arch.max.z}[target]
         assert tile.opening[y, z, x]
+        assert not tile.opening[y, box.min.z, x]
+        assert not tile.opening[y, box.max.z, x]
     raw["overrides"] = [{"id": "broken", "at": [int(x), int(y), int(z)],
                          "block": "air" if support else "stone"}]
     source = tmp_path / "terrain.yaml"
