@@ -11,6 +11,9 @@ from mcblueprint import blockdata
 from mcblueprint.errors import BlueprintError
 from mcblueprint.model.block import BlockState
 from mcblueprint.model.vec import AXES, Vec3
+from mcblueprint.v2.roof import RoofFootprint, RoofProfileKind, RoofStyle
+from mcblueprint.v2.surface_layer import SurfacePlacementMode
+from mcblueprint.v2.terrain_decl import TERRAIN_KINDS, default_noise_from_mapping
 
 SUPPORTED_FORMAT_VERSION = 2
 DEFAULT_MAX_SCENE_SIZE = Vec3(256, 128, 256)
@@ -22,13 +25,41 @@ ConflictMode = Literal["error", "skip"]
 RemainderPolicy = Literal["reject", "pad_corners", "distribute_end_bays"]
 EvenCenterPolicy = Literal["reject", "pair_center", "bias_low"]
 FacingMode = Literal["outward", "inward", "none"]
+SynthesisStageName = Literal[
+    "terrain_base",
+    "grading_water",
+    "structure",
+    "detail_opening",
+    "surface_layer",
+]
+
+STAGE_NAME_TO_NUMBER: dict[str, int] = {
+    "terrain_base": 1,
+    "grading_water": 2,
+    "structure": 3,
+    "detail_opening": 4,
+    "surface_layer": 5,
+}
+STAGE_NUMBER_TO_NAME: dict[int, SynthesisStageName] = {
+    1: "terrain_base",
+    2: "grading_water",
+    3: "structure",
+    4: "detail_opening",
+    5: "surface_layer",
+}
 
 _RESERVED_VALUES = frozenset({"structure", "circulation"})
 _CONFLICT_VALUES = frozenset({"error", "skip"})
 _REMAINDER_POLICIES = frozenset({"reject", "pad_corners", "distribute_end_bays"})
 _EVEN_CENTER_POLICIES = frozenset({"reject", "pair_center", "bias_low"})
 _FACING_MODES = frozenset({"outward", "inward", "none"})
-_COMMON_NODE_KEYS = frozenset({"type", "nodeId", "id", "label", "reserved", "role", "onConflict"})
+_ROOF_FOOTPRINTS = frozenset({"rect", "circle"})
+_ROOF_STYLES = frozenset({"cone", "pyramid", "gable", "hip"})
+_ROOF_PROFILE_KINDS = frozenset({"full", "stairs", "slab"})
+_SURFACE_PLACEMENTS = frozenset({"above", "replace"})
+_COMMON_NODE_KEYS = frozenset(
+    {"type", "nodeId", "id", "label", "reserved", "role", "onConflict", "stage", "owner"}
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -113,6 +144,8 @@ class NodeMeta:
     reserved: ReservedKind | None = None
     role: str | None = None
     on_conflict: ConflictMode | None = None
+    stage: int | None = None
+    owner: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -193,8 +226,92 @@ class SpanLayoutNode:
     slot_overrides: dict[str, tuple[SceneNode, ...]] = field(default_factory=dict)
 
 
+@dataclass(frozen=True, slots=True)
+class TaperedRoofMaterials:
+    """tapered_roof の材質参照（パレット束縛・直接指定の両対応）。"""
+
+    full: BlockRef
+    stairs: BlockRef | None = None
+    slab: BlockRef | None = None
+    ridge: BlockRef | None = None
+    gable_wall: BlockRef | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class TaperedRoofNode:
+    meta: NodeMeta
+    footprint: RoofFootprint
+    style: RoofStyle
+    materials: TaperedRoofMaterials
+    origin: Vec3 = field(default_factory=lambda: Vec3(0, 0, 0))
+    width: int | None = None
+    depth: int | None = None
+    radius: float | None = None
+    overhang: int = 0
+    slope: float = 1.0
+    height: int | None = None
+    curve: float = 0.0
+    ridge_axis: Literal["x", "z"] = "x"
+    profile: tuple[RoofProfileKind, ...] = ()
+    rotation: int = 0
+    mirror: str | None = None
+    mirror_at: float = 0.0
+    pivot: Vec3 = field(default_factory=lambda: Vec3(0, 0, 0))
+
+
+@dataclass(frozen=True, slots=True)
+class TerrainDeclNode:
+    meta: NodeMeta
+    start: Vec3
+    end: Vec3
+    kind: str = "mountain"
+    seed: int | None = None
+    amplitude: float = 0.5
+    roughness: float = 0.5
+    erosion: float = 0.3
+    caves: float = 0.0
+    water_level: int | None = None
+    vegetation: float = 0.5
+    noise_scale: float = 64.0
+    noise_octaves: int = 5
+    noise_persistence: float = 0.5
+    overhangs: bool = True
+    arches: bool = False
+    main_cave: bool = False
+    entrances: int = 1
+    clearance: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class SurfaceLayerNode:
+    meta: NodeMeta
+    start: Vec3
+    end: Vec3
+    block_ref: BlockRef
+    placement: SurfacePlacementMode = "above"
+    min_y: int | None = None
+    max_y: int | None = None
+    min_slope: int | None = None
+    max_slope: int | None = None
+    require_sky_visible: bool = True
+    on_blocks: tuple[BlockRef, ...] | None = None
+    exclude_blocks: tuple[BlockRef, ...] = ()
+    density: float = 1.0
+    seed: int | None = None
+    skip_reserved: bool = True
+
+
 SceneNode = (
-    SetNode | FillNode | ReplaceNode | CarveNode | GroupNode | RadialPlaceNode | SpanLayoutNode
+    SetNode
+    | FillNode
+    | ReplaceNode
+    | CarveNode
+    | GroupNode
+    | RadialPlaceNode
+    | SpanLayoutNode
+    | TaperedRoofNode
+    | TerrainDeclNode
+    | SurfaceLayerNode
 )
 
 
@@ -551,6 +668,34 @@ class _Parser:
             )
             on_conflict = None
 
+        raw_stage = data.get("stage")
+        stage: int | None = None
+        if raw_stage is not None:
+            if self._is_int(raw_stage) and 1 <= raw_stage <= 5:
+                stage = raw_stage
+            elif isinstance(raw_stage, str) and raw_stage in STAGE_NAME_TO_NUMBER:
+                stage = STAGE_NAME_TO_NUMBER[raw_stage]
+            else:
+                self.add_error(
+                    "INVALID_VALUE",
+                    f"{path}.stage",
+                    (
+                        "stage は 1..5 または 'terrain_base' / 'grading_water' / "
+                        "'structure' / 'detail_opening' / 'surface_layer' が必要です。"
+                    ),
+                    node_id=node_id,
+                )
+
+        owner = data.get("owner")
+        if owner is not None and (not isinstance(owner, str) or not owner):
+            self.add_error(
+                "INVALID_VALUE",
+                f"{path}.owner",
+                "owner は空でない文字列が必要です。",
+                node_id=node_id,
+            )
+            owner = None
+
         return NodeMeta(
             node_id=node_id,
             path=path,
@@ -558,6 +703,8 @@ class _Parser:
             reserved=reserved,
             role=role,
             on_conflict=on_conflict,
+            stage=stage,
+            owner=owner,
         )
 
     def _parse_node_list(
@@ -840,6 +987,15 @@ class _Parser:
         if node_type == "span_layout":
             return self._parse_span_layout(raw, meta, path, depth=depth)
 
+        if node_type == "tapered_roof":
+            return self._parse_tapered_roof(raw, meta, path)
+
+        if node_type == "terrain_decl":
+            return self._parse_terrain_decl(raw, meta, path)
+
+        if node_type == "surface_layer":
+            return self._parse_surface_layer(raw, meta, path)
+
         self.add_error(
             "UNKNOWN_NODE_TYPE", f"{path}.type", f"未知のノード種別です: {node_type!r}", node_id=nid
         )
@@ -1061,6 +1217,669 @@ class _Parser:
             remainder_policy=remainder_policy,
             even_center_policy=even_center_policy,
             slot_overrides=slot_overrides,
+        )
+
+    def _parse_material_ref(
+        self, raw: Any, path: str, *, node_id: str | None = None
+    ) -> BlockRef | None:
+        if isinstance(raw, str):
+            parsed = self._parse_block_state_str(raw, path, node_id=node_id)
+            return None if parsed is None else BlockRef(block=parsed)
+        if isinstance(raw, Mapping):
+            self._check_unknown_keys(
+                raw, frozenset({"block", "palette", "state"}), path, node_id=node_id
+            )
+            return self._parse_block_ref(raw, path, node_id=node_id)
+        self.add_error(
+            "INVALID_VALUE",
+            path,
+            "ブロック状態文字列または {block|palette, state} オブジェクトが必要です。",
+            node_id=node_id,
+        )
+        return None
+
+    def _parse_tapered_roof(
+        self, raw: Mapping[str, Any], meta: NodeMeta, path: str
+    ) -> TaperedRoofNode | None:
+        nid = meta.node_id
+        self._check_unknown_keys(
+            raw,
+            _COMMON_NODE_KEYS
+            | {
+                "footprint",
+                "style",
+                "origin",
+                "width",
+                "depth",
+                "radius",
+                "overhang",
+                "slope",
+                "height",
+                "curve",
+                "ridgeAxis",
+                "profile",
+                "materials",
+                "rotation",
+                "mirror",
+                "mirrorAt",
+                "pivot",
+            },
+            path,
+            node_id=nid,
+        )
+        footprint = raw.get("footprint")
+        if footprint not in _ROOF_FOOTPRINTS:
+            self.add_error(
+                "INVALID_VALUE",
+                f"{path}.footprint",
+                "footprint は 'rect' または 'circle' が必要です。",
+                node_id=nid,
+            )
+            return None
+
+        default_style = "cone" if footprint == "circle" else "hip"
+        style = raw.get("style", default_style)
+        if style not in _ROOF_STYLES:
+            self.add_error(
+                "INVALID_VALUE",
+                f"{path}.style",
+                "style は 'cone', 'pyramid', 'gable', 'hip' のいずれかが必要です。",
+                node_id=nid,
+            )
+            return None
+        if footprint == "circle" and style != "cone":
+            self.add_error(
+                "INVALID_VALUE",
+                f"{path}.style",
+                "footprint='circle' では style='cone' のみ指定できます。",
+                node_id=nid,
+            )
+            return None
+        if footprint == "rect" and style == "cone":
+            self.add_error(
+                "INVALID_VALUE",
+                f"{path}.style",
+                "footprint='rect' では style='cone' は指定できません。",
+                node_id=nid,
+            )
+            return None
+
+        origin = (
+            self._parse_vec3(raw["origin"], f"{path}.origin", node_id=nid)
+            if "origin" in raw
+            else Vec3(0, 0, 0)
+        )
+        pivot = (
+            self._parse_vec3(raw["pivot"], f"{path}.pivot", node_id=nid)
+            if "pivot" in raw
+            else Vec3(0, 0, 0)
+        )
+        rotation = self._parse_rotation(raw, path, node_id=nid)
+        mirror, mirror_at = self._parse_mirror(raw, path, node_id=nid)
+
+        width: int | None = None
+        depth: int | None = None
+        radius: float | None = None
+        if footprint == "circle":
+            if "width" in raw or "depth" in raw:
+                self.add_error(
+                    "INVALID_VALUE",
+                    path,
+                    "footprint='circle' では width / depth ではなく radius を指定してください。",
+                    node_id=nid,
+                )
+            raw_r = raw.get("radius")
+            if not self._is_finite_number(raw_r) or float(raw_r) <= 0:
+                self.add_error(
+                    "INVALID_VALUE",
+                    f"{path}.radius",
+                    "radius は 0 より大きい有限数値が必要です。",
+                    node_id=nid,
+                )
+            else:
+                radius = float(raw_r)
+        else:
+            if "radius" in raw:
+                self.add_error(
+                    "INVALID_VALUE",
+                    path,
+                    "footprint='rect' では radius ではなく width / depth を指定してください。",
+                    node_id=nid,
+                )
+            raw_w = raw.get("width")
+            raw_d = raw.get("depth")
+            if not self._is_int(raw_w) or raw_w < 1:
+                self.add_error(
+                    "INVALID_VALUE",
+                    f"{path}.width",
+                    "width は 1 以上の整数が必要です。",
+                    node_id=nid,
+                )
+            else:
+                width = raw_w
+            if not self._is_int(raw_d) or raw_d < 1:
+                self.add_error(
+                    "INVALID_VALUE",
+                    f"{path}.depth",
+                    "depth は 1 以上の整数が必要です。",
+                    node_id=nid,
+                )
+            else:
+                depth = raw_d
+
+        overhang = raw.get("overhang", 0)
+        if not self._is_int(overhang) or overhang < 0:
+            self.add_error(
+                "INVALID_VALUE",
+                f"{path}.overhang",
+                "overhang は 0 以上の整数が必要です。",
+                node_id=nid,
+            )
+            overhang = 0
+
+        raw_slope = raw.get("slope", 1.0)
+        if not self._is_finite_number(raw_slope) or float(raw_slope) <= 0:
+            self.add_error(
+                "INVALID_VALUE",
+                f"{path}.slope",
+                "slope は 0 より大きい有限数値が必要です。",
+                node_id=nid,
+            )
+            slope = 1.0
+        else:
+            slope = float(raw_slope)
+
+        height: int | None = None
+        if "height" in raw and raw["height"] is not None:
+            raw_h = raw["height"]
+            if not self._is_int(raw_h) or raw_h < 1:
+                self.add_error(
+                    "INVALID_VALUE",
+                    f"{path}.height",
+                    "height は 1 以上の整数が必要です。",
+                    node_id=nid,
+                )
+            else:
+                height = raw_h
+
+        raw_curve = raw.get("curve", 0.0)
+        if not self._is_finite_number(raw_curve) or not (-1.0 <= float(raw_curve) <= 1.0):
+            self.add_error(
+                "INVALID_VALUE",
+                f"{path}.curve",
+                "curve は -1.0 〜 1.0 の有限数値が必要です。",
+                node_id=nid,
+            )
+            curve = 0.0
+        else:
+            curve = float(raw_curve)
+
+        ridge_axis = raw.get("ridgeAxis", "x")
+        if ridge_axis not in ("x", "z"):
+            self.add_error(
+                "INVALID_VALUE",
+                f"{path}.ridgeAxis",
+                "ridgeAxis は 'x' または 'z' が必要です。",
+                node_id=nid,
+            )
+            ridge_axis = "x"
+
+        profile_list: list[RoofProfileKind] = []
+        if "profile" in raw and raw["profile"] is not None:
+            raw_prof = raw["profile"]
+            if not isinstance(raw_prof, list) or not raw_prof:
+                self.add_error(
+                    "INVALID_VALUE",
+                    f"{path}.profile",
+                    "profile は 'full' / 'stairs' / 'slab' の非空配列が必要です。",
+                    node_id=nid,
+                )
+            else:
+                for idx, item in enumerate(raw_prof):
+                    if item not in _ROOF_PROFILE_KINDS:
+                        self.add_error(
+                            "INVALID_VALUE",
+                            f"{path}.profile[{idx}]",
+                            "profile 要素は 'full', 'stairs', 'slab' のいずれかが必要です。",
+                            node_id=nid,
+                        )
+                    else:
+                        profile_list.append(item)
+
+        raw_mats = raw.get("materials")
+        if not isinstance(raw_mats, Mapping):
+            self.add_error(
+                "INVALID_VALUE",
+                f"{path}.materials",
+                "materials オブジェクト（full 必須、stairs/slab/ridge/gableWall 任意）が必要です。",
+                node_id=nid,
+            )
+            return None
+        self._check_unknown_keys(
+            raw_mats,
+            frozenset({"full", "stairs", "slab", "ridge", "gableWall"}),
+            f"{path}.materials",
+            node_id=nid,
+        )
+        full_ref = self._parse_material_ref(
+            raw_mats.get("full"), f"{path}.materials.full", node_id=nid
+        )
+        stairs_ref = (
+            self._parse_material_ref(raw_mats["stairs"], f"{path}.materials.stairs", node_id=nid)
+            if "stairs" in raw_mats and raw_mats["stairs"] is not None
+            else None
+        )
+        slab_ref = (
+            self._parse_material_ref(raw_mats["slab"], f"{path}.materials.slab", node_id=nid)
+            if "slab" in raw_mats and raw_mats["slab"] is not None
+            else None
+        )
+        ridge_ref = (
+            self._parse_material_ref(raw_mats["ridge"], f"{path}.materials.ridge", node_id=nid)
+            if "ridge" in raw_mats and raw_mats["ridge"] is not None
+            else None
+        )
+        gable_ref = (
+            self._parse_material_ref(
+                raw_mats["gableWall"], f"{path}.materials.gableWall", node_id=nid
+            )
+            if "gableWall" in raw_mats and raw_mats["gableWall"] is not None
+            else None
+        )
+        if origin is None or pivot is None or full_ref is None:
+            return None
+        if footprint == "circle" and radius is None:
+            return None
+        if footprint == "rect" and (width is None or depth is None):
+            return None
+
+        return TaperedRoofNode(
+            meta=meta,
+            footprint=footprint,
+            style=style,
+            materials=TaperedRoofMaterials(
+                full=full_ref,
+                stairs=stairs_ref,
+                slab=slab_ref,
+                ridge=ridge_ref,
+                gable_wall=gable_ref,
+            ),
+            origin=origin,
+            width=width,
+            depth=depth,
+            radius=radius,
+            overhang=overhang,
+            slope=slope,
+            height=height,
+            curve=curve,
+            ridge_axis=ridge_axis,
+            profile=tuple(profile_list),
+            rotation=rotation,
+            mirror=mirror,
+            mirror_at=mirror_at,
+            pivot=pivot,
+        )
+
+    def _parse_unit_float(
+        self, raw: Mapping[str, Any], key: str, default: float, path: str, *, node_id: str
+    ) -> float:
+        val = raw.get(key, default)
+        if not self._is_finite_number(val) or not (0.0 <= float(val) <= 1.0):
+            self.add_error(
+                "INVALID_VALUE",
+                f"{path}.{key}",
+                f"{key} は 0.0 〜 1.0 の有限数値が必要です。",
+                node_id=node_id,
+            )
+            return default
+        return float(val)
+
+    def _parse_terrain_decl(
+        self, raw: Mapping[str, Any], meta: NodeMeta, path: str
+    ) -> TerrainDeclNode | None:
+        nid = meta.node_id
+        self._check_unknown_keys(
+            raw,
+            _COMMON_NODE_KEYS
+            | {
+                "from",
+                "to",
+                "kind",
+                "seed",
+                "amplitude",
+                "roughness",
+                "erosion",
+                "caves",
+                "waterLevel",
+                "vegetation",
+                "noise",
+                "overhangs",
+                "arches",
+                "mainCave",
+                "entrances",
+                "clearance",
+            },
+            path,
+            node_id=nid,
+        )
+        start = self._parse_vec3(raw.get("from"), f"{path}.from", node_id=nid)
+        end = self._parse_vec3(raw.get("to"), f"{path}.to", node_id=nid)
+        kind = raw.get("kind", "mountain")
+        if not isinstance(kind, str) or kind not in TERRAIN_KINDS:
+            self.add_error(
+                "INVALID_VALUE",
+                f"{path}.kind",
+                f"kind は {sorted(TERRAIN_KINDS)} のいずれかが必要です。",
+                node_id=nid,
+            )
+            kind = "mountain"
+
+        seed: int | None = None
+        if "seed" in raw and raw["seed"] is not None:
+            if not self._is_int(raw["seed"]):
+                self.add_error(
+                    "INVALID_VALUE", f"{path}.seed", "seed は整数が必要です。", node_id=nid
+                )
+            else:
+                seed = raw["seed"]
+
+        amplitude = self._parse_unit_float(raw, "amplitude", 0.5, path, node_id=nid)
+        roughness = self._parse_unit_float(raw, "roughness", 0.5, path, node_id=nid)
+        erosion = self._parse_unit_float(raw, "erosion", 0.3, path, node_id=nid)
+        caves = self._parse_unit_float(raw, "caves", 0.0, path, node_id=nid)
+        vegetation = self._parse_unit_float(raw, "vegetation", 0.5, path, node_id=nid)
+
+        water_level: int | None = None
+        if "waterLevel" in raw and raw["waterLevel"] is not None:
+            if not self._is_int(raw["waterLevel"]):
+                self.add_error(
+                    "INVALID_VALUE",
+                    f"{path}.waterLevel",
+                    "waterLevel は整数または null が必要です。",
+                    node_id=nid,
+                )
+            else:
+                water_level = raw["waterLevel"]
+
+        noise_raw = raw.get("noise")
+        if noise_raw is not None:
+            if not isinstance(noise_raw, Mapping):
+                self.add_error(
+                    "INVALID_VALUE",
+                    f"{path}.noise",
+                    "noise は {scale, octaves, persistence} オブジェクトが必要です。",
+                    node_id=nid,
+                )
+                noise_scale, noise_octaves, noise_persistence = (64.0, 5, 0.5)
+            else:
+                self._check_unknown_keys(
+                    noise_raw,
+                    frozenset({"scale", "octaves", "persistence"}),
+                    f"{path}.noise",
+                    node_id=nid,
+                )
+                s_val = noise_raw.get("scale", 64.0)
+                o_val = noise_raw.get("octaves", 5)
+                p_val = noise_raw.get("persistence", 0.5)
+                if not self._is_finite_number(s_val) or float(s_val) <= 0:
+                    self.add_error(
+                        "INVALID_VALUE",
+                        f"{path}.noise.scale",
+                        "noise.scale は 0 より大きい数値が必要です。",
+                        node_id=nid,
+                    )
+                    s_val = 64.0
+                if not self._is_int(o_val) or not (1 <= o_val <= 8):
+                    self.add_error(
+                        "INVALID_VALUE",
+                        f"{path}.noise.octaves",
+                        "noise.octaves は 1..8 の整数が必要です。",
+                        node_id=nid,
+                    )
+                    o_val = 5
+                if not self._is_finite_number(p_val) or not (0.0 <= float(p_val) <= 1.0):
+                    self.add_error(
+                        "INVALID_VALUE",
+                        f"{path}.noise.persistence",
+                        "noise.persistence は 0.0 〜 1.0 の数値が必要です。",
+                        node_id=nid,
+                    )
+                    p_val = 0.5
+                noise_scale, noise_octaves, noise_persistence = float(s_val), o_val, float(p_val)
+        else:
+            noise_scale, noise_octaves, noise_persistence = default_noise_from_mapping(None)
+
+        overhangs = raw.get("overhangs", True)
+        if not isinstance(overhangs, bool):
+            self.add_error(
+                "INVALID_VALUE", f"{path}.overhangs", "overhangs は真偽値が必要です。", node_id=nid
+            )
+            overhangs = True
+        arches = raw.get("arches", False)
+        if not isinstance(arches, bool):
+            self.add_error(
+                "INVALID_VALUE", f"{path}.arches", "arches は真偽値が必要です。", node_id=nid
+            )
+            arches = False
+        main_cave = raw.get("mainCave", False)
+        if not isinstance(main_cave, bool):
+            self.add_error(
+                "INVALID_VALUE", f"{path}.mainCave", "mainCave は真偽値が必要です。", node_id=nid
+            )
+            main_cave = False
+        entrances = raw.get("entrances", 1)
+        if not self._is_int(entrances) or not (1 <= entrances <= 4):
+            self.add_error(
+                "INVALID_VALUE",
+                f"{path}.entrances",
+                "entrances は 1..4 の整数が必要です。",
+                node_id=nid,
+            )
+            entrances = 1
+        clearance = raw.get("clearance", 0)
+        if not self._is_int(clearance) or clearance < 0:
+            self.add_error(
+                "INVALID_VALUE",
+                f"{path}.clearance",
+                "clearance は 0 以上の整数が必要です。",
+                node_id=nid,
+            )
+            clearance = 0
+
+        if start is None or end is None:
+            return None
+        return TerrainDeclNode(
+            meta=meta,
+            start=start,
+            end=end,
+            kind=kind,
+            seed=seed,
+            amplitude=amplitude,
+            roughness=roughness,
+            erosion=erosion,
+            caves=caves,
+            water_level=water_level,
+            vegetation=vegetation,
+            noise_scale=noise_scale,
+            noise_octaves=noise_octaves,
+            noise_persistence=noise_persistence,
+            overhangs=overhangs,
+            arches=arches,
+            main_cave=main_cave,
+            entrances=entrances,
+            clearance=clearance,
+        )
+
+    def _parse_surface_layer(
+        self, raw: Mapping[str, Any], meta: NodeMeta, path: str
+    ) -> SurfaceLayerNode | None:
+        nid = meta.node_id
+        self._check_unknown_keys(
+            raw,
+            _COMMON_NODE_KEYS
+            | {
+                "from",
+                "to",
+                "block",
+                "palette",
+                "state",
+                "placement",
+                "minY",
+                "maxY",
+                "minSlope",
+                "maxSlope",
+                "requireSkyVisible",
+                "onBlocks",
+                "excludeBlocks",
+                "density",
+                "seed",
+                "skipReserved",
+            },
+            path,
+            node_id=nid,
+        )
+        start = self._parse_vec3(raw.get("from"), f"{path}.from", node_id=nid)
+        end = self._parse_vec3(raw.get("to"), f"{path}.to", node_id=nid)
+        block_ref = self._parse_block_ref(raw, path, node_id=nid)
+
+        placement = raw.get("placement", "above")
+        if placement not in _SURFACE_PLACEMENTS:
+            self.add_error(
+                "INVALID_VALUE",
+                f"{path}.placement",
+                "placement は 'above' または 'replace' が必要です。",
+                node_id=nid,
+            )
+            placement = "above"
+
+        min_y: int | None = None
+        if "minY" in raw and raw["minY"] is not None:
+            if not self._is_int(raw["minY"]):
+                self.add_error(
+                    "INVALID_VALUE", f"{path}.minY", "minY は整数が必要です。", node_id=nid
+                )
+            else:
+                min_y = raw["minY"]
+
+        max_y: int | None = None
+        if "maxY" in raw and raw["maxY"] is not None:
+            if not self._is_int(raw["maxY"]):
+                self.add_error(
+                    "INVALID_VALUE", f"{path}.maxY", "maxY は整数が必要です。", node_id=nid
+                )
+            else:
+                max_y = raw["maxY"]
+
+        if min_y is not None and max_y is not None and min_y > max_y:
+            self.add_error(
+                "INVALID_VALUE",
+                path,
+                "minY は maxY 以下である必要があります。",
+                node_id=nid,
+            )
+
+        min_slope: int | None = None
+        if "minSlope" in raw and raw["minSlope"] is not None:
+            if not self._is_int(raw["minSlope"]) or raw["minSlope"] < 0:
+                self.add_error(
+                    "INVALID_VALUE",
+                    f"{path}.minSlope",
+                    "minSlope は 0 以上の整数が必要です。",
+                    node_id=nid,
+                )
+            else:
+                min_slope = raw["minSlope"]
+
+        max_slope: int | None = None
+        if "maxSlope" in raw and raw["maxSlope"] is not None:
+            if not self._is_int(raw["maxSlope"]) or raw["maxSlope"] < 0:
+                self.add_error(
+                    "INVALID_VALUE",
+                    f"{path}.maxSlope",
+                    "maxSlope は 0 以上の整数が必要です。",
+                    node_id=nid,
+                )
+            else:
+                max_slope = raw["maxSlope"]
+
+        if min_slope is not None and max_slope is not None and min_slope > max_slope:
+            self.add_error(
+                "INVALID_VALUE",
+                path,
+                "minSlope は maxSlope 以下である必要があります。",
+                node_id=nid,
+            )
+
+        require_sky = raw.get("requireSkyVisible", True)
+        if not isinstance(require_sky, bool):
+            self.add_error(
+                "INVALID_VALUE",
+                f"{path}.requireSkyVisible",
+                "requireSkyVisible は真偽値が必要です。",
+                node_id=nid,
+            )
+            require_sky = True
+
+        on_blocks = (
+            self._parse_match_list(raw["onBlocks"], f"{path}.onBlocks", node_id=nid)
+            if "onBlocks" in raw and raw["onBlocks"] is not None
+            else None
+        )
+        exclude_blocks = (
+            self._parse_match_list(raw["excludeBlocks"], f"{path}.excludeBlocks", node_id=nid) or ()
+            if "excludeBlocks" in raw and raw["excludeBlocks"] is not None
+            else ()
+        )
+
+        raw_density = raw.get("density", 1.0)
+        if not self._is_finite_number(raw_density) or not (0.0 < float(raw_density) <= 1.0):
+            self.add_error(
+                "INVALID_VALUE",
+                f"{path}.density",
+                "density は 0.0 より大きく 1.0 以下の数値が必要です。",
+                node_id=nid,
+            )
+            density = 1.0
+        else:
+            density = float(raw_density)
+
+        seed: int | None = None
+        if "seed" in raw and raw["seed"] is not None:
+            if not self._is_int(raw["seed"]):
+                self.add_error(
+                    "INVALID_VALUE", f"{path}.seed", "seed は整数が必要です。", node_id=nid
+                )
+            else:
+                seed = raw["seed"]
+
+        skip_reserved = raw.get("skipReserved", True)
+        if not isinstance(skip_reserved, bool):
+            self.add_error(
+                "INVALID_VALUE",
+                f"{path}.skipReserved",
+                "skipReserved は真偽値が必要です。",
+                node_id=nid,
+            )
+            skip_reserved = True
+
+        if start is None or end is None or block_ref is None:
+            return None
+        return SurfaceLayerNode(
+            meta=meta,
+            start=start,
+            end=end,
+            block_ref=block_ref,
+            placement=placement,
+            min_y=min_y,
+            max_y=max_y,
+            min_slope=min_slope,
+            max_slope=max_slope,
+            require_sky_visible=require_sky,
+            on_blocks=on_blocks,
+            exclude_blocks=exclude_blocks,
+            density=density,
+            seed=seed,
+            skip_reserved=skip_reserved,
         )
 
     def parse(self, data: Mapping[str, Any]) -> SceneIR:
