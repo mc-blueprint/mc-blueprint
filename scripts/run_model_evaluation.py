@@ -26,6 +26,7 @@ VALID_PROVIDERS = ("openai", "openai-chat", "gemini")
 VALID_PRODUCTION_MODES = ("single-use", "reused-production", "library-preparation")
 MAX_ALLOWED_TURNS = 3
 DEFAULT_CASES_PATH = Path("evaluation/cases/final-evaluation.json")
+SKILL_PATH = Path(__file__).resolve().parents[1] / ".agents/skills/minecraft-blueprint/SKILL.md"
 
 HttpTransport = Callable[[str, dict[str, str], bytes, float], tuple[int, bytes]]
 ToolRunner = Callable[[str, Path, Path, str, int], dict[str, Any]]
@@ -175,6 +176,8 @@ def _build_prompt(
         reqs,
         f"出力形式: {target_format} のみをJSONで返すこと。",
     ]
+    if group_kind != "baseline-blueprint":
+        lines.extend(["BuildSpec用Skill文書:", SKILL_PATH.read_text(encoding="utf-8")])
     if feedback:
         lines.append("前回の機械検証エラーを修正すること:")
         lines.append(feedback)
@@ -216,7 +219,12 @@ def _build_provider_request(
             "reasoning_effort": effort,
         }
     elif provider == "gemini":
-        headers["x-goog-api-key"] = api_key
+        if group.get("authType", "api-key") == "bearer":
+            headers["Authorization"] = f"Bearer {api_key}"
+            if group.get("userProject"):
+                headers["x-goog-user-project"] = group["userProject"]
+        else:
+            headers["x-goog-api-key"] = api_key
         payload = {
             "contents": [{"role": "user", "parts": [{"text": prompt}]}],
         }
@@ -282,12 +290,16 @@ def _extract_provider_response(
                 text = "\n".join(
                     p["text"]
                     for p in parts_list
-                    if isinstance(p, dict) and isinstance(p.get("text"), str)
+                    if isinstance(p, dict) and p.get("thought") is not True
+                    and isinstance(p.get("text"), str)
                 )
         usage = payload.get("usageMetadata")
         if isinstance(usage, dict):
             usage_info["inputTokens"] = _as_int_or_none(usage.get("promptTokenCount"))
             usage_info["outputTokens"] = _as_int_or_none(usage.get("candidatesTokenCount"))
+            thoughts = _as_int_or_none(usage.get("thoughtsTokenCount"))
+            if usage_info["outputTokens"] is not None and thoughts is not None:
+                usage_info["outputTokens"] += thoughts
             usage_info["providerTotalTokens"] = _as_int_or_none(usage.get("totalTokenCount"))
             usage_info["cachedInputTokens"] = _as_int_or_none(usage.get("cachedContentTokenCount"))
             details = usage.get("promptTokensDetails")
@@ -452,7 +464,7 @@ def _default_tool_runner(
             "ok": True,
             "generationSeconds": round(elapsed, 6),
             "artifactPath": out_file,
-            "viewerSourcePath": input_path,
+            "viewerSourcePath": out_file,
             "error": None,
         }
     out_file = output_dir / f"{input_path.stem}.schem"
@@ -467,8 +479,8 @@ def _default_tool_runner(
             str(out_file),
             "--seed",
             str(seed),
-            "--minecraft-version",
-            minecraft_version,
+            "--set",
+            "preview.enabled=false",
         ],
         capture_output=True,
         text=True,
@@ -486,7 +498,7 @@ def _default_tool_runner(
         "ok": True,
         "generationSeconds": round(elapsed, 6),
         "artifactPath": out_file,
-        "viewerSourcePath": input_path,
+        "viewerSourcePath": out_file,
         "error": None,
     }
 
@@ -522,9 +534,7 @@ def _default_asset_preparer(
 def _default_display_measurer(
     source_path: Path, assets_dir: Path, viewer_options: dict[str, Any]
 ) -> dict[str, Any]:
-    from mcblueprint.render import PROBE, READY, SWIFTSHADER_ARGS, VIEWPORT, _playwright
-    from mcblueprint.viewer_input import prepare_input
-    from mcblueprint.viewer_server import ViewerServer
+    from mcblueprint.render import _playwright
 
     try:
         playwright_factory = _playwright()
@@ -540,6 +550,27 @@ def _default_display_measurer(
     preset = str(viewer_options.get("preset", "vanilla"))
     timeout_seconds = float(viewer_options.get("timeoutSeconds", 60))
     software = gpu == "swiftshader"
+    try:
+        return _measure_display(
+            source_path, assets_dir, playwright_factory, preset, timeout_seconds, software
+        )
+    except Exception as exc:
+        return {
+            "ok": False,
+            "firstDisplaySeconds": None,
+            "chromiumVersion": None,
+            "webglRenderer": None,
+            "reason": str(exc),
+        }
+
+
+def _measure_display(
+    source_path, assets_dir, playwright_factory, preset, timeout_seconds, software
+):
+    from mcblueprint.render import PROBE, READY, SWIFTSHADER_ARGS, VIEWPORT
+    from mcblueprint.viewer_input import prepare_input
+    from mcblueprint.viewer_server import ViewerServer
+
     with tempfile.TemporaryDirectory(prefix="mcb-eval-viewer-") as tmp:
         prepared = prepare_input(source_path, output=Path(tmp) / "prepared")
         server = ViewerServer(prepared, assets_dir)
@@ -752,12 +783,20 @@ def run_evaluation(
                 status_code = 0
                 raw_response = b""
                 call_error: str | None = None
-                try:
-                    status_code, raw_response = transport(url, headers, body, timeout_seconds)
-                except Exception as exc:
-                    call_error = _sanitize_secrets(str(exc), secrets)
+                call_count = 0
+                for retry in range(3):
+                    try:
+                        status_code, raw_response = transport(url, headers, body, timeout_seconds)
+                    except Exception as exc:
+                        call_error = _sanitize_secrets(str(exc), secrets)
+                    call_count += 1
+                    total_calls += 1
+                    if call_error is not None or status_code != 429 or retry == 2:
+                        break
+                    if total_calls >= max_total_calls:
+                        break
+                    time.sleep((20, 40)[retry])
                 llm_seconds = round(time.perf_counter() - llm_start, 6)
-                total_calls += 1
 
                 usage_info: dict[str, Any] = {
                     "inputTokens": None,
@@ -948,7 +987,7 @@ def run_evaluation(
                             "unit": "second",
                             "status": "measured",
                         },
-                        "calls": {"value": 1, "unit": "call", "status": "measured"},
+                        "calls": {"value": call_count, "unit": "call", "status": "measured"},
                         "humanEdits": {
                             "value": None,
                             "unit": "edit",
@@ -967,6 +1006,9 @@ def run_evaluation(
                 executed_attempts += 1
                 prev_attempt_id = aid
 
+                if status_code in (401, 402, 403, 404, 429):
+                    stop_reason = f"API呼出しが HTTP {status_code} で失敗したため停止"
+                    break
                 if result_status == "success":
                     break
                 if total_cost >= max_total_cost:

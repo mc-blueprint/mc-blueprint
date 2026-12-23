@@ -1,5 +1,46 @@
 # 性能測定
 
+## モデル性能実験の 4 区間時間比較（NFR2b・Issue #285）
+
+Vertex AI（Gemini 4 シリーズ `gemini-4-neon` / `gemini-helium`、`effort: default`）を用いた実 API 実験で、
+[final-evaluation.json](../evaluation/cases/final-evaluation.json) の主要 5 課題（`medium`・`seed: 42`・直列最大 3 ターン）について
+NFR2b の 4 区間時間（`llmSeconds` / `generationSeconds` / `assetSeconds` / `firstDisplaySeconds` / `totalSeconds`）を測定した。
+生値は [nfr-model-experiment.json](../evaluation/records/nfr-model-experiment.json)、使用量と品質判定は
+[usage.json](../evaluation/records/usage.json)、NFR4・NFR5 を含む総合評価は [EVALUATION.md](EVALUATION.md) を参照。
+
+- **初回 3D 表示計測環境**：ヘッドレス Chromium `156.0.8078.4`、WebGL レンダラー
+  `ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)`。
+- **アセット条件**：`assetOptions.download = "false"`（ローカルキャッシュ利用、全計測試行で `assetCacheHit: true`）。
+
+```bash
+python scripts/aggregate_usage.py evaluation/records/usage.json --timings evaluation/records/nfr-model-experiment.json
+```
+
+### 受理済み課題の 4 区間時間（`baseline-blueprint`・`gemini-4-neon`）
+
+`aggregate_usage.py` による受理済み 4 課題の実測値（秒）。`llmSeconds`・`generationSeconds` は t1〜t2 の合算、
+`assetSeconds`・`firstDisplaySeconds` は機械成功した t2 の実測値。
+
+| 課題 | `llmSeconds` | `generationSeconds` | `assetSeconds` | `firstDisplaySeconds` | `totalSeconds` |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `castle-medieval` | 938.793 | 6.766 | 21.959 | 1.574 | 969.093 |
+| `town-medieval` | 805.280 | 5.825 | 4.555 | 1.347 | 817.007 |
+| `terrain-mountain-relief-eroded` | 356.766 | 6.172 | 3.468 | 1.567 | 367.972 |
+| `underground-city-medieval` | 613.322 | 9.846 | 3.928 | 2.050 | 629.145 |
+
+`baseline-blueprint` の `single-house` は t2 で初回表示まで完了した（t1+t2 の `llmSeconds` 656.556 秒・`generationSeconds` 10.509 秒、
+t2 の `assetSeconds` 4.974 秒・`firstDisplaySeconds` 1.150 秒、t2 単独 `totalSeconds` 352.622 秒）が、
+3 視点静止画出力時の SwiftShader 描画エラーによりユーザー未確認（`unknown`）のため NFR2b 集計対象外としている。
+
+### NFR2b 判定と制限事項
+
+- **NFR2b 判定：未達（`insufficient-data`）**。比較対象の `buildspec` 群（`gemini-4-neon`、`.agents/skills/minecraft-blueprint/SKILL.md` 組込み）が
+  5 課題すべて Resolve 段階スキーマ診断で未通過となり、受理成果 0 件のため 4 区間総時間の 50% 以下比較が成立しなかった。
+- `small-model-buildspec`（`gemini-helium`）の `single-house` 3 ターン目は `make` の既定 3D プレビュー待機により子プロセスが終了し
+  記録上 `failure` となった。同試行の `generationSeconds`（1,246.577 秒／待機含む 1,247.91 秒）はプレビュー待機時間を含むため
+  性能実測値として使用しない。以降の再実行に向けて `scripts/run_model_evaluation.py` に `--set preview.enabled=false` を追加した。
+- 本計測はヘッドレス Chromium（SwiftShader）による初回表示測定であり、NFR6（内蔵 GPU 実機での 3D viewer 表示性能）の達成を推定しない。
+
 ## H14 NFR2/NFR3 基準端末再測定（Issue #279）
 
 Issue #244 の基準端末測定で未達だった NFR2 medium 3 条件に対し、次の 3 最適化を適用して

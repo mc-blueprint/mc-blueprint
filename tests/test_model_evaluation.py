@@ -25,6 +25,126 @@ harness = _load_module("mcblueprint_run_model_evaluation", ROOT / "scripts/run_m
 usage = _load_module("mcblueprint_aggregate_usage_for_eval", ROOT / "scripts/aggregate_usage.py")
 
 
+@pytest.mark.parametrize("group", ["buildspec", "small-model-buildspec"])
+def test_make_uses_supported_options_and_displays_schematic(
+    tmp_path: Path, monkeypatch, group: str
+) -> None:
+    from types import SimpleNamespace
+
+    commands = []
+
+    def run(command, **kwargs):
+        commands.append(command)
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(harness.subprocess, "run", run)
+    result = harness._default_tool_runner(
+        group, tmp_path / "buildspec.json", tmp_path, "1.21.11", 42
+    )
+    assert "make" in commands[0]
+    assert "--minecraft-version" not in commands[0]
+    assert "preview.enabled=false" in commands[0]
+    assert result["viewerSourcePath"] == result["artifactPath"] == tmp_path / "buildspec.schem"
+
+
+def test_skill_is_included_only_in_buildspec_prompts() -> None:
+    case = {"id": "test", "task": "test", "requirements": []}
+    args = dict(case=case, scale="tiny", dimensions=[8, 8, 8], seed=42,
+                minecraft_version="1.21.11", feedback=None)
+    skill = harness.SKILL_PATH.read_text(encoding="utf-8")
+    assert skill not in harness._build_prompt(group_kind="baseline-blueprint", **args)
+    for group in ("buildspec", "small-model-buildspec"):
+        assert skill in harness._build_prompt(group_kind=group, **args)
+
+
+@pytest.mark.parametrize(
+    ("statuses", "limit", "waits", "calls", "stopped"),
+    [([429, 429, 200], 4, [20, 40], 3, False),
+     ([429, 429, 429], 4, [20, 40], 3, True),
+     ([429, 429], 2, [20], 2, True)],
+)
+def test_429_retry_counts_calls_and_respects_limit(
+    tmp_path: Path, monkeypatch, statuses, limit, waits, calls, stopped
+) -> None:
+    remaining = list(statuses)
+    slept = []
+    monkeypatch.setattr(harness.time, "sleep", slept.append)
+
+    def transport(*args):
+        status = remaining.pop(0)
+        payload = {"output_text": '{"formatVersion":1}',
+                   "usage": {"input_tokens": 100, "output_tokens": 50, "total_tokens": 150}}
+        return status, json.dumps(payload).encode()
+
+    manifest = _sample_manifest(max_turns=1, max_total_calls=limit)
+    manifest["groups"] = [manifest["groups"][0]]
+    output = tmp_path / "usage.json"
+    result = harness.run_evaluation(
+        manifest=manifest, cases_path=FINAL_CASES, output_path=output,
+        artifacts_dir=tmp_path / "artifacts", transport=transport,
+        tool_runner=_mock_tool_runner, asset_preparer=_mock_asset_preparer_factory(True, 0.1),
+        display_measurer=_mock_display_measurer, env={"TEST_OPENAI_KEY": "test"},
+    )
+    row = json.loads(output.read_text(encoding="utf-8"))["attempts"][0]
+    assert row["metrics"]["calls"]["value"] == result["totalCalls"] == calls
+    assert result["stoppedEarly"] is stopped
+    assert slept == waits
+
+
+def test_baseline_viewer_uses_generated_schematic(tmp_path: Path, monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(
+        harness.subprocess, "run", lambda *args, **kwargs: SimpleNamespace(returncode=0)
+    )
+    result = harness._default_tool_runner(
+        "baseline-blueprint", tmp_path / "blueprint.json", tmp_path, "1.21.11", 42
+    )
+    assert result["ok"] is True
+    assert result["viewerSourcePath"] == result["artifactPath"] == tmp_path / "blueprint.schem"
+
+
+@pytest.mark.parametrize("failure_point", ["prepare", "measure"])
+def test_display_measurement_errors_are_recordable(
+    tmp_path: Path, monkeypatch, failure_point
+) -> None:
+    import mcblueprint.render as render
+    import mcblueprint.viewer_input as viewer_input
+    import mcblueprint.viewer_server as viewer_server
+
+    def fail(*args, **kwargs):
+        raise ValueError("display failure")
+
+    class Server:
+        def __init__(self, *args):
+            pass
+
+        def start(self):
+            pass
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(render, "_playwright", lambda: None)
+    monkeypatch.setattr(
+        viewer_input, "prepare_input", fail if failure_point == "prepare" else lambda *a, **k: None
+    )
+    monkeypatch.setattr(viewer_server, "ViewerServer", Server)
+    if failure_point == "measure":
+        def fail_run(coro):
+            coro.close()
+            raise ValueError("display failure")
+
+        monkeypatch.setattr(harness.asyncio, "run", fail_run)
+    assert harness._default_display_measurer(tmp_path, tmp_path, {}) == {
+        "ok": False,
+        "firstDisplaySeconds": None,
+        "chromiumVersion": None,
+        "webglRenderer": None,
+        "reason": "display failure",
+    }
+
+
 def _sample_manifest(
     *,
     max_turns: int = 3,
@@ -246,6 +366,44 @@ def test_three_groups_run_records_usage_and_4_stage_timings(tmp_path: Path) -> N
     assert "gm-secret-gemini-888" not in raw_timing
 
 
+def test_gemini_thoughts_are_counted_and_excluded_from_answer(tmp_path: Path) -> None:
+    payload = {
+        "candidates": [{"content": {"parts": [
+            {"thought": True, "text": "思考"},
+            {"text": '{"formatVersion": 1}'},
+        ]}}],
+        "usageMetadata": {
+            "promptTokenCount": 100,
+            "candidatesTokenCount": 100,
+            "thoughtsTokenCount": 900,
+            "totalTokenCount": 1100,
+        },
+    }
+    answer, metrics = harness._extract_provider_response("gemini", payload)
+    assert answer == '{"formatVersion": 1}'
+    assert metrics["outputTokens"] == 1000
+    manifest = _sample_manifest(max_total_cost=0.0005)
+    manifest["groups"] = [manifest["groups"][2]]
+    manifest["tasks"].append({"caseId": "single-house", "scale": "tiny", "seed": 43})
+    output = tmp_path / "usage.json"
+    result = harness.run_evaluation(
+        manifest=manifest,
+        cases_path=FINAL_CASES,
+        output_path=output,
+        artifacts_dir=tmp_path / "artifacts",
+        transport=lambda *args: (200, json.dumps(payload).encode()),
+        tool_runner=_mock_tool_runner,
+        asset_preparer=_mock_asset_preparer_factory(True, 0.1),
+        display_measurer=_mock_display_measurer,
+        env={"TEST_GEMINI_KEY": "test-key"},
+    )
+    record = json.loads(output.read_text(encoding="utf-8"))["attempts"][0]
+    assert record["metrics"]["outputTokens"]["value"] == 1000
+    assert record["metrics"]["cost"]["value"] == pytest.approx(0.00082)
+    assert result["executedAttempts"] == 1
+    assert result["stoppedEarly"] is True
+
+
 def test_call_limit_and_cost_limit_stop_immediately(tmp_path: Path) -> None:
     def transport(url: str, headers: dict[str, str], body: bytes, timeout: float):
         return 200, json.dumps(
@@ -293,6 +451,34 @@ def test_call_limit_and_cost_limit_stop_immediately(tmp_path: Path) -> None:
     assert "費用上限" in res_cost["stopReason"]
 
 
+def test_gemini_bearer_auth_and_fatal_error_stop(tmp_path: Path) -> None:
+    manifest = _sample_manifest()
+    group = manifest["groups"][2]
+    group.update(authType="bearer", userProject="test-project")
+    manifest["groups"] = [group]
+    _, headers, _ = harness._build_provider_request(group, "prompt", "secret-token")
+    assert headers["Authorization"] == "Bearer secret-token"
+    assert headers["x-goog-user-project"] == "test-project"
+    assert "x-goog-api-key" not in headers
+
+    def transport(url: str, headers: dict[str, str], body: bytes, timeout: float):
+        return 403, b"access denied"
+
+    output = tmp_path / "usage.json"
+    result = harness.run_evaluation(
+        manifest=manifest,
+        cases_path=FINAL_CASES,
+        output_path=output,
+        artifacts_dir=tmp_path / "artifacts",
+        transport=transport,
+        env={"TEST_GEMINI_KEY": "secret-token"},
+    )
+    assert result["executedAttempts"] == 1
+    assert result["stoppedEarly"] is True
+    assert "403" in result["stopReason"]
+    assert "secret-token" not in output.read_text(encoding="utf-8")
+
+
 def test_api_key_is_redacted_on_http_error_and_exception(tmp_path: Path) -> None:
     secret = "sk-super-sensitive-key-12345"
     state = {"count": 0}
@@ -300,7 +486,7 @@ def test_api_key_is_redacted_on_http_error_and_exception(tmp_path: Path) -> None
     def transport(url: str, headers: dict[str, str], body: bytes, timeout: float):
         state["count"] += 1
         if state["count"] == 1:
-            return 401, f"invalid api key: {secret}".encode()
+            return 500, f"invalid api key: {secret}".encode()
         raise RuntimeError(f"connection failed with key {secret}")
 
     manifest = _sample_manifest(max_turns=2, max_total_calls=2, max_total_cost=5.0)
