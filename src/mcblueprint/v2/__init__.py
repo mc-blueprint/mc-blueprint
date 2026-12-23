@@ -6,6 +6,13 @@ Layer 0（volume / operations.transform / model / blockdata）へ直接接続す
 
 from __future__ import annotations
 
+from mcblueprint.v2.auto_state import (
+    DEFAULT_HALO_MARGIN,
+    AutoStateLinker,
+    AutoStateResult,
+    apply_auto_state,
+    expand_region_with_halo,
+)
 from mcblueprint.v2.compiler import (
     CompiledOperation,
     CompiledScene,
@@ -55,12 +62,15 @@ from mcblueprint.v2.surface_layer import CompiledSurfaceLayer
 from mcblueprint.v2.terrain_decl import clear_terrain_cache, terrain_cache_size
 
 __all__ = [
+    "DEFAULT_HALO_MARGIN",
     "DEFAULT_MAX_SCENE_SIZE",
     "MAX_EXPANDED_OPS",
     "SCENE_PREVIEW_INSPECTION",
     "SCENE_PREVIEW_VANILLA",
     "STAGE_NAME_TO_NUMBER",
     "STAGE_NUMBER_TO_NAME",
+    "AutoStateLinker",
+    "AutoStateResult",
     "BlockRef",
     "CarveNode",
     "CompiledOperation",
@@ -85,11 +95,13 @@ __all__ = [
     "TaperedRoofMaterials",
     "TaperedRoofNode",
     "TerrainDeclNode",
+    "apply_auto_state",
     "build_blueprint_adapter",
     "clear_terrain_cache",
     "compile_scene",
     "compile_to_block_volume",
     "compile_to_region_volumes",
+    "expand_region_with_halo",
     "export_block_volume",
     "export_scene_v1",
     "export_schematic",
