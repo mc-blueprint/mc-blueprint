@@ -14,7 +14,7 @@ from pathlib import Path
 import numpy as np
 import yaml
 
-from mcblueprint import blockdata, components
+from mcblueprint import __version__, blockdata, components
 from mcblueprint.buildspec import SUPPORTED_TERRAINS, _read_buildspec, resolve_buildspec
 from mcblueprint.config import load_schema, validate_schema
 from mcblueprint.edits import apply_edits
@@ -139,14 +139,18 @@ def _regions(blueprint):
         yield GeneratedRegion(bounds, region)
 
 
+def _preview_config(config: dict) -> dict:
+    view = config["preview"]
+    return {"enabled": view["enabled"], "shader": view["shader"],
+            "shadows": view["shadows"], "brightness": view["brightness"],
+            "timeOfDay": view["time_of_day"], "blockLight": view["block_light"],
+            "quality": view["quality"]}
+
+
 def _write_blueprint_scene(data: dict, base: Path, target: Path, source: dict,
                            config: dict) -> None:
     blueprint = _validated(data, base)
-    view = config["preview"]
-    preview = {"enabled": view["enabled"], "shader": view["shader"],
-               "shadows": view["shadows"], "brightness": view["brightness"],
-               "timeOfDay": view["time_of_day"], "blockLight": view["block_light"],
-               "quality": view["quality"]}
+    preview = _preview_config(config)
     target.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=target.parent) as temporary:
         root = Path(temporary)
@@ -157,7 +161,103 @@ def _write_blueprint_scene(data: dict, base: Path, target: Path, source: dict,
         with components.component_search_paths(paths):
             spool.write(capture_sources(_regions(blueprint), bounds, root / "sources", {}, table))
         write_scene(target, root / "sources", spool, table, blueprint, {}, source,
-                    preview, view["biome"] or "plains")
+                    preview, config["preview"]["biome"] or "plains")
+
+
+def _resolve_schematic_version(data_version: int | None,
+                               minecraft_version: str | None) -> str:
+    known = blockdata.version_for_data_version(data_version) if data_version is not None else None
+    if known is not None:
+        if minecraft_version and known != minecraft_version:
+            raise BlueprintError("既知のMinecraft版と指定値が矛盾しています")
+        return known
+    if data_version is not None:
+        if minecraft_version is None:
+            raise BlueprintError("未知のDataVersionです。近傍版への置換は行いません")
+        target_dv = blockdata.data_version(minecraft_version)
+        if data_version > target_dv:
+            raise BlueprintError("指定版より新しい未知のDataVersionです")
+        return minecraft_version
+    if minecraft_version is None:
+        raise BlueprintError("版不明のschematicには--minecraft-versionが必要です")
+    return minecraft_version
+
+
+def _write_schematic_scene(imported: ImportedSchematic, version: str, target: Path,
+                           source: dict, config: dict) -> None:
+    bounds = imported.volume.bounds()
+    if bounds is None:
+        raise BlueprintError("表示するブロックがありません")
+    data = blockdata.load_block_data(version)
+    unique_states = {state for _, state in imported.volume if state.id != "minecraft:air"}
+    if not unique_states:
+        raise BlueprintError("表示するブロックがありません")
+    for state in sorted(unique_states, key=lambda s: s.to_string()):
+        error = data.check_state(state)
+        if error is not None:
+            raise BlueprintError(f"未対応ブロックが含まれています ({state.to_string()}): {error}")
+    completed = {state: data.complete(state) for state in unique_states}
+    ordered = [None, *sorted(set(completed.values()), key=lambda s: s.to_string())]
+    indexes = {state: index for index, state in enumerate(ordered)}
+    state_to_index = {state: indexes[completed[state]] for state in unique_states}
+    palette = [{"state": "minecraft:air", "render": "invisible", "emission": 0,
+                "opacity": 0, "tint": "none"}]
+    for state in ordered[1:]:
+        emission, opacity, render, tint, tint_color = data.drawing(state)
+        entry = {"state": state.to_string(), "render": render, "emission": emission,
+                 "opacity": opacity, "tint": tint}
+        if tint_color is not None:
+            entry["tintColor"] = tint_color
+        palette.append(entry)
+
+    index_width = 32 if len(palette) > 65536 else 16
+    dtype = "<u4" if index_width == 32 else "<u2"
+    size = bounds.size
+    origin = bounds.min + imported.offset
+    chunk_arrays: dict[tuple[int, int, int], np.ndarray] = {}
+    for pos, state in imported.volume:
+        if state.id == "minecraft:air":
+            continue
+        lx, ly, lz = pos.x - bounds.min.x, pos.y - bounds.min.y, pos.z - bounds.min.z
+        cx, cy, cz = (lx // 16) * 16, (ly // 16) * 16, (lz // 16) * 16
+        arr = chunk_arrays.get((cx, cy, cz))
+        if arr is None:
+            sx, sy, sz = min(16, size.x - cx), min(16, size.y - cy), min(16, size.z - cz)
+            arr = np.zeros((sy, sz, sx), dtype=dtype)
+            chunk_arrays[(cx, cy, cz)] = arr
+        arr[ly - cy, lz - cz, lx - cx] = state_to_index[state]
+
+    zero_sources: dict[int, str] = {}
+    chunks = []
+    for cx, cy, cz in sorted(chunk_arrays, key=lambda key: (key[1], key[2], key[0])):
+        arr = chunk_arrays[(cx, cy, cz)]
+        count = arr.size
+        src_b64 = zero_sources.get(count)
+        if src_b64 is None:
+            src_b64 = base64.b64encode(bytes(count * 4)).decode("ascii")
+            zero_sources[count] = src_b64
+        chunks.append({
+            "at": [cx, cy, cz],
+            "blocks": base64.b64encode(arr.tobytes()).decode("ascii"),
+            "sources": src_b64,
+        })
+
+    biome = config["preview"]["biome"] or "plains"
+    tint_values = {
+        key: dict(zip(("l", "a", "b"), data.tints[key][biome], strict=True))
+        for key in ("grass", "foliage", "water")
+    }
+    scene = {
+        "formatVersion": 1, "minecraftVersion": version,
+        "engine": {"version": __version__, "commit": "working-tree"},
+        "source": source, "size": size.to_list(), "origin": origin.to_list(),
+        "palette": palette, "chunks": chunks, "indexWidth": index_width,
+        "sources": [], "blockEntities": [],
+        "environment": {"biome": biome, "tints": tint_values},
+        "preview": _preview_config(config),
+    }
+    raw = (json.dumps(scene, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
+    atomic_write(target, gzip.compress(raw, mtime=0))
 
 
 def _spec_sources(scene: dict, resolved, *, massing: dict | None = None) -> None:
@@ -388,28 +488,29 @@ def prepare_input(path: str | Path, *, output: str | Path | None = None,
                 entry.pop("params", None)
             atomic_write(scene_path, gzip.compress(_json(scene), mtime=0))
     else:
-        if path.suffix.lower() == ".json":
+        suffix = path.suffix.lower()
+        if suffix == ".json":
             data = json.loads(original)
             if not isinstance(data, dict):
                 raise BlueprintError("BlueprintにはJSON objectが必要です")
             version = data.get("minecraftVersion")
-        elif path.suffix.lower() == ".schem":
+            if minecraft_version and version != minecraft_version:
+                raise BlueprintError("既知のMinecraft版と指定値が矛盾しています")
+            with lock_paths(path, out):
+                _write_blueprint_scene(data, path.parent, scene_path,
+                                       {"kind": "blueprint", "path": str(path),
+                                        "sha256": _sha(original)}, config)
+        elif suffix in (".schem", ".litematic"):
             imported = read_schematic(path)
-            version = blockdata.version_for_data_version(imported.data_version)
-            if imported.data_version is not None and version is None:
-                raise BlueprintError("未知のDataVersionです。近傍版への置換は行いません")
-            version = version or minecraft_version
-            if version is None:
-                raise BlueprintError("版不明のschematicには--minecraft-versionが必要です")
-            data = to_blueprint(imported, name=stem, minecraft_version=version, description=None)
+            version = _resolve_schematic_version(imported.data_version, minecraft_version)
+            with lock_paths(path, out):
+                _write_schematic_scene(imported, version, scene_path,
+                                       {"kind": "schematic", "path": str(path),
+                                        "sha256": _sha(original)}, config)
         else:
-            raise BlueprintError("入力はBuildSpec・Blueprint・.schem・.scene.json.gzが必要です")
-        if minecraft_version and version != minecraft_version:
-            raise BlueprintError("既知のMinecraft版と指定値が矛盾しています")
-        with lock_paths(path, out):
-            _write_blueprint_scene(data, path.parent, scene_path,
-                                   {"kind": "blueprint" if path.suffix == ".json" else "schematic",
-                                    "path": str(path), "sha256": _sha(original)}, config)
+            raise BlueprintError(
+                "入力はBuildSpec・Blueprint・.schem・.litematic・.scene.json.gzが必要です"
+            )
     raw, scene = read_scene(scene_path)
     meta_path = scene_path.with_suffix(scene_path.suffix + ".meta.json")
     meta = json.loads(meta_path.read_bytes()) if spec else {"environment": _environment()}
