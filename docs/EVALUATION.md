@@ -585,3 +585,12 @@ v2 MCP 5 ツール経路（`v2_mcp`）と v1 既存 2 経路（`v1_make` / `v1_d
 | 宣言サイズと実寸の整合 | **達成 (`passed`)** | 全 4 課題の `v2_mcp` で宣言サイズ内に収まり不整合 0 件。 |
 | 直接 Blueprint JSON 比での出力トークン大幅削減 | **未確定 (`pending`)** | `medieval_tower` の `v1_direct_json` が検証エラーで失敗し比較用実測値が欠落したため未確定（参考：両経路成功の 3 課題合計では直接 JSON `142,151` → v2 MCP `96,833` で 31.9% 削減）。 |
 | 目視品質優位（v1 make 優位・直接 JSON 同等以上） | **未達 (`failed`)** | 建築 3 課題は通過（`v2_superior`）したが、`mountain_terrain` がドーム状造形のため不通過（`failed`）。 |
+
+### #317 改善後の再測定追補（`mountain_terrain::v2_mcp`）
+
+Issue #317（PR #318）の山岳自然造形・`surface_layer` 支持整合改善後に、`mountain_terrain::v2_mcp` 単独の独立追補測定を実施し、結果を [v2-comparison-gemini4-reval-317.json](../evaluation/records/v2-comparison-gemini4-reval-317.json) および [v2-comparison-gemini4-reval-317.md](../evaluation/records/v2-comparison-gemini4-reval-317.md) に記録した。本追補は正規実験（#303）の記録を置き換えるものではなく、改善後の独立追補測定として分離して保持する。
+
+- **対象 commit**：`10f3a958`（PR #318 マージ後）
+- **消費実績**：`gemini-4-neon` / `effort: default` / 8 calls / 入力 `116,582` token（うちキャッシュ入力 `77,637` token）・出力 `27,102` token（うち思考 `10,206` token）/ 推定 `$0.5816` USD / `230.9` 秒
+- **結果**：世界観不整合 `0` 件、`vanilla_paste` 物理違反 `0` 件（0 グループ / 0 セル）、反復ずれ `0` 件、サイズ整合 `OK`、非空気ブロック数 `29,884`、正規実験時の `v1_direct_json`（出力 `56,205` token）比で出力トークン `51.8%` 削減。3D 静止画に対するユーザー目視判定は **通過**（`v2_superior`、ドーム化・直方体アーチ・物理違反の解消を確認）。
+- **代表 4 課題の到達状況と残存事項**：本追補により、代表 4 課題すべてがユーザー目視通過・物理違反 0 件・世界観不整合 0 件を達成した。なお、正規実験時の中世丸塔（`medieval_tower`）における非対称要素による対称性不一致 `1,489` セル、および `v1_direct_json` 失敗によるトークン比較欠落は引き続き残存事項として扱う。
