@@ -500,7 +500,8 @@ Scene IR v2 スキーマ要約 (`scene` 引数に渡すオブジェクト):
     `origin: [x,y,z]`, (rect は `width` & `depth`, circle は `radius`), `overhang`, `height`,
     `ridgeAxis: "x"|"z"`, `materials: {"full": {"palette": "..."}, "stairs": ..., "slab": ...}`
   - `terrain_decl`: `from: [0,0,0]`, `to: [W-1,H-1,D-1]`,
-    `kind: "mountain"|"island"|"valley"|"mesa"|"cave"`, `seed`, `amplitude`, `roughness`,
+      `kind: "flat"|"hill"|"mountain"|"plateau"|"valley"|"island"`,
+    `seed`, `amplitude`, `roughness`,
     `erosion`, `caves`, `waterLevel`, `vegetation`, `overhangs`, `arches`, `mainCave`, `entrances`
   - `surface_layer`: `from`, `to`, `palette` or `block`, `placement: "above"|"replace"`,
     `minY`, `maxY`, `maxSlope`, `requireSkyVisible: true`
@@ -565,7 +566,7 @@ def build_v2_mcp_vertex_tools() -> list[dict[str, Any]]:
                             "minecraftVersion": {"type": "STRING", "description": "26.4.1"},
                             "physicsPolicy": {
                                 "type": "STRING",
-                                "enum": ["vanilla_paste", "worldedit_fast", "structural"],
+                                "enum": ["vanilla_paste", "survival_strict", "creative_display"],
                             },
                             "scene": {
                                 "type": "OBJECT",
@@ -574,6 +575,10 @@ def build_v2_mcp_vertex_tools() -> list[dict[str, Any]]:
                                     "(formatVersion, size, palette, nodes 等)"
                                 ),
                             },
+                            "nodes": {"type": "ARRAY", "items": {"type": "OBJECT"}},
+                            "size": {"type": "ARRAY", "items": {"type": "INTEGER"}},
+                            "palette": {"type": "OBJECT"},
+                            "seed": {"type": "INTEGER"},
                             "patchOps": {
                                 "type": "ARRAY",
                                 "items": {"type": "OBJECT"},
@@ -618,12 +623,28 @@ def build_v2_mcp_vertex_tools() -> list[dict[str, Any]]:
                                 "type": "ARRAY",
                                 "items": {
                                     "type": "STRING",
-                                    "enum": ["summary", "y_slices", "walkability"],
+                                    "enum": ["summary", "y_slices", "walkability", "render"],
                                 },
                             },
                             "yLevels": {
                                 "type": "ARRAY",
                                 "items": {"type": "INTEGER"},
+                            },
+                            "views": {
+                                "type": "ARRAY",
+                                "items": {
+                                    "type": "STRING",
+                                    "enum": ["iso", "front", "top", "section"],
+                                },
+                            },
+                            "sectionY": {"type": "INTEGER"},
+                            "lighting": {
+                                "type": "STRING",
+                                "enum": ["vanilla", "inspection"],
+                            },
+                            "route": {
+                                "type": "ARRAY",
+                                "items": {"type": "ARRAY", "items": {"type": "INTEGER"}},
                             },
                         },
                         "required": ["buildId"],

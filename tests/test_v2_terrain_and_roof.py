@@ -660,3 +660,272 @@ def test_terrain_decl_default_minecraft_version_is_26_4_1() -> None:
     plan_explicit = resolve_terrain_density(spec, "26.4.1")
     assert plan_default is plan_explicit
     assert terrain_cache_size() == 1
+
+
+# --- 6. Issue #317: 有機山岳・減算洞窟・曲線アーチ・surface_layer 物理支持整合 ---
+
+
+def test_organic_mountain_asymmetric_ridge_adaptive_scale_and_no_summit_dirt() -> None:
+    """v2 mountain は適応 noise.scale・非対称尾根を持ち、高標高で dirt を露出させない。"""
+    import numpy as np
+
+    from mcblueprint.v2 import CompiledTerrainOperation
+
+    doc_auto = _scene(
+        seed=23,
+        size=[48, 40, 48],
+        nodes=[
+            {
+                "type": "terrain_decl",
+                "nodeId": "mtn",
+                "from": [0, 0, 0],
+                "to": [47, 39, 47],
+                "kind": "mountain",
+                "amplitude": 0.9,
+                "roughness": 0.55,
+                "erosion": 0.3,
+                "waterLevel": 8,
+                "vegetation": 0.5,
+            }
+        ],
+    )
+    compiled_auto, vol_auto = compile_to_block_volume(doc_auto)
+    plan_auto = next(
+        op.plan for op in compiled_auto.operations if isinstance(op, CompiledTerrainOperation)
+    )
+    # 48x48 では min(64, max(16, 48 * 0.65)) = 31.2 が自動採用される
+    assert plan_auto.field.settings["noise"]["scale"] == pytest.approx(31.2)
+    assert plan_auto.field.organic is True
+
+    # 明示指定時は指定値を維持する
+    doc_explicit = _scene(
+        seed=23,
+        size=[48, 40, 48],
+        nodes=[
+            {
+                **doc_auto["nodes"][0],
+                "noise": {"scale": 48.0, "octaves": 4, "persistence": 0.5},
+            }
+        ],
+    )
+    compiled_exp = compile_scene(doc_explicit)
+    plan_exp = next(
+        op.plan for op in compiled_exp.operations if isinstance(op, CompiledTerrainOperation)
+    )
+    assert plan_exp.field.settings["noise"]["scale"] == pytest.approx(48.0)
+
+    # 非対称尾根: 最高峰が完全な中心 (23.5, 23.5) 固定ではなくオフセットしている
+    heights = plan_auto.field.heights
+    iz_peak, ix_peak = np.unravel_index(int(np.argmax(heights)), heights.shape)
+    assert (ix_peak, iz_peak) != (23, 23) and (ix_peak, iz_peak) != (24, 24)
+    # 左右・前後対称でないこと
+    assert not np.array_equal(heights, np.fliplr(heights))
+    assert not np.array_equal(heights, np.flipud(heights))
+
+    # 高標高帯（y >= 24）に dirt が露出しないこと
+    high_dirt = [pos for pos, st in vol_auto if pos.y >= 24 and st.id == "minecraft:dirt"]
+    assert high_dirt == []
+
+
+def test_natural_subtractive_cave_and_curved_tapered_arch_without_box_wall() -> None:
+    """v2 の mainCave/arches は地上ドーム殻・直方体アーチを作らず RegionVolume と完全一致する。"""
+    import numpy as np
+
+    from mcblueprint.v2 import CompiledTerrainOperation
+
+    doc = _scene(
+        seed=23,
+        size=[48, 40, 48],
+        nodes=[
+            {
+                "type": "terrain_decl",
+                "nodeId": "mtn",
+                "from": [0, 0, 0],
+                "to": [47, 39, 47],
+                "kind": "mountain",
+                "amplitude": 0.9,
+                "roughness": 0.55,
+                "erosion": 0.3,
+                "caves": 0.35,
+                "waterLevel": 8,
+                "vegetation": 0.5,
+                "overhangs": True,
+                "arches": True,
+                "mainCave": True,
+                "entrances": 2,
+            }
+        ],
+    )
+    compiled, bv = compile_to_block_volume(doc)
+    _, rvs = compile_to_region_volumes(doc, region_size=Vec3(16, 16, 16))
+    bv_blocks, bv_attrs = _snapshot_bv(bv)
+    rv_blocks, rv_attrs = _snapshot_rvs(rvs)
+    assert bv_blocks == rv_blocks
+    assert bv_attrs == rv_attrs
+
+    plan = next(op.plan for op in compiled.operations if isinstance(op, CompiledTerrainOperation))
+    assert plan.natural_features is True
+    assert plan.natural_arch is not None
+    assert len(plan.cave_tunnels) == 2
+
+    # 自然洞窟は地上石殻を強制増築しない（洞窟ノード周辺に support が張られない）
+    tile = plan.sample(plan.field.bounds)
+    assert bool(np.any(tile.cavity))
+    assert bool(np.any(tile.opening))
+    assert bool(np.any(tile.support))
+
+    # 自然石アーチが外接 AABB 全面を直方体充填していないこと（充填率が直方体壁より大幅に低い）
+    arch_box = plan.natural_arch.bbox
+    arch_tile = plan.sample(arch_box)
+    fill_ratio = float(np.count_nonzero(arch_tile.support)) / float(arch_tile.support.size)
+    assert 0.01 < fill_ratio < 0.45
+
+    # トンネル出口が bounds 外周端に張り付く石パイプになっていないこと
+    for tun in plan.cave_tunnels:
+        ex, _, ez = tun.end
+        assert 1.5 <= ex <= 45.5
+        assert 1.5 <= ez <= 45.5
+
+
+def test_surface_layer_physical_support_and_no_floating_snow_without_exclude() -> None:
+    """surface_layer は excludeBlocks 未指定でも short_grass・葉・非支持面の上へ浮遊配置しない。"""
+    from mcblueprint.v2.physics import PhysicsVerifier
+
+    doc = _scene(
+        seed=99,
+        size=[12, 10, 12],
+        nodes=[
+            {
+                "type": "fill",
+                "nodeId": "ground",
+                "stage": "terrain_base",
+                "from": [0, 0, 0],
+                "to": [11, 2, 11],
+                "block": "minecraft:grass_block",
+            },
+            {
+                "type": "set",
+                "nodeId": "grass_blade",
+                "stage": "structure",
+                "position": [3, 3, 3],
+                "block": "minecraft:short_grass",
+            },
+            {
+                "type": "set",
+                "nodeId": "tree_leaf",
+                "stage": "structure",
+                "role": "terrain.vegetation",
+                "position": [5, 3, 5],
+                "block": "minecraft:oak_leaves[persistent=true]",
+            },
+            {
+                "type": "set",
+                "nodeId": "bottom_slab",
+                "stage": "structure",
+                "position": [7, 3, 7],
+                "block": "minecraft:stone_slab[type=bottom]",
+            },
+            {
+                "type": "surface_layer",
+                "nodeId": "snow_cover",
+                "from": [0, 0, 0],
+                "to": [11, 9, 11],
+                "block": "minecraft:snow[layers=1]",
+                "placement": "above",
+                "requireSkyVisible": True,
+            },
+        ],
+    )
+    compiled, bv = compile_to_block_volume(doc, auto_state=True)
+    _, rvs = compile_to_region_volumes(doc, region_size=Vec3(6, 5, 6), auto_state=True)
+    assert _snapshot_bv(bv) == _snapshot_rvs(rvs)
+
+    # 非支持セル（short_grass, terrain.vegetation の葉, 下付きハーフ）の直上には snow が置かれない
+    assert bv.get(Vec3(3, 4, 3)) is None
+    assert bv.get(Vec3(5, 4, 5)) is None
+    assert bv.get(Vec3(7, 4, 7)) is None
+    # 通常の grass_block の直上には snow が置かれる
+    assert bv.get(Vec3(1, 3, 1)) == BlockState.parse("minecraft:snow[layers=1]")
+
+    report = PhysicsVerifier(MC_VERSION, policy="vanilla_paste").verify(bv, compiled=compiled)
+    assert report.violation_count == 0
+
+
+def test_mountain_fixture_and_repro303_zero_physics_violations_without_repairs() -> None:
+    """mountain_terrain fixture と Issue #303 再現 Scene IR が修復なしで物理違反 0 件を満たす。"""
+    from pathlib import Path
+
+    from mcblueprint.v2.physics import PhysicsVerifier
+
+    fixture_path = Path(__file__).resolve().parent / "fixtures" / "v2" / "mountain_terrain.json"
+    fixture_doc = json.loads(fixture_path.read_text(encoding="utf-8"))
+    compiled_fix, vol_fix = compile_to_block_volume(fixture_doc, auto_state=True)
+    rep_fix = PhysicsVerifier(
+        fixture_doc["minecraftVersion"], policy="vanilla_paste"
+    ).verify(vol_fix, compiled=compiled_fix)
+    assert rep_fix.violation_count == 0, [g.to_dict() for g in rep_fix.violation_groups]
+
+    # Issue #303 実験再現 Scene IR（excludeBlocks 未指定の 2 段 surface_layer + terrain_decl）
+    repro_doc: dict[str, Any] = {
+        "formatVersion": 2,
+        "minecraftVersion": "26.4.1",
+        "seed": 23,
+        "size": [48, 40, 48],
+        "palette": {
+            "snow_block": "minecraft:snow_block",
+            "snow": "minecraft:snow[layers=1]",
+        },
+        "nodes": [
+            {
+                "type": "terrain_decl",
+                "nodeId": "terrain_main",
+                "from": [0, 0, 0],
+                "to": [47, 39, 47],
+                "kind": "mountain",
+                "seed": 23,
+                "amplitude": 0.96,
+                "roughness": 0.56,
+                "erosion": 0.3,
+                "caves": 0.55,
+                "waterLevel": 8,
+                "vegetation": 0.75,
+                "overhangs": True,
+                "arches": True,
+                "mainCave": True,
+                "entrances": 2,
+                "stage": "terrain_base",
+            },
+            {
+                "type": "surface_layer",
+                "nodeId": "summit_snow_blocks",
+                "from": [0, 24, 0],
+                "to": [47, 39, 47],
+                "palette": "snow_block",
+                "placement": "replace",
+                "minY": 24,
+                "maxY": 39,
+                "maxSlope": 4,
+                "requireSkyVisible": True,
+                "stage": "surface_layer",
+            },
+            {
+                "type": "surface_layer",
+                "nodeId": "summit_snow_layers",
+                "from": [0, 22, 0],
+                "to": [47, 38, 47],
+                "palette": "snow",
+                "placement": "above",
+                "minY": 22,
+                "maxY": 38,
+                "maxSlope": 3,
+                "requireSkyVisible": True,
+                "stage": "surface_layer",
+            },
+        ],
+    }
+    compiled_repro, vol_repro = compile_to_block_volume(repro_doc, auto_state=True)
+    rep_repro = PhysicsVerifier(
+        repro_doc["minecraftVersion"], policy="vanilla_paste"
+    ).verify(vol_repro, compiled=compiled_repro)
+    assert rep_repro.violation_count == 0, [g.to_dict() for g in rep_repro.violation_groups]
+    assert any(st.id == "minecraft:snow" for _, st in vol_repro)

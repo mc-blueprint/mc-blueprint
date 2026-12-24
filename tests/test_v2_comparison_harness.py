@@ -39,20 +39,47 @@ from mcblueprint.evaluation import (
 )
 from mcblueprint.evaluation.v2_comparison import main as cli_main
 from mcblueprint.evaluation.vertex_runner import (
+    _V2_MCP_SYSTEM_INSTRUCTION,
     GEMINI_4_NEON_PRICING,
     VertexClient,
     VertexConfig,
+    build_v2_mcp_vertex_tools,
     parse_vertex_usage,
     run_v2_mcp_case,
     run_vertex_comparison_experiment,
 )
 from mcblueprint.model.block import BlockState
 from mcblueprint.model.vec import Vec3
+from mcblueprint.v2.mcp_server import create_mcp_server
+from mcblueprint.v2.physics import VALID_PHYSICS_POLICIES
 from mcblueprint.volume import BlockVolume
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 V2_FIXTURES_DIR = REPO_ROOT / "tests" / "fixtures" / "v2"
 CASES_JSON_PATH = REPO_ROOT / "evaluation" / "cases" / "v2-comparison-cases.json"
+
+
+def test_vertex_mcp_scene_and_render_schema_match_server(tmp_path):
+    server = create_mcp_server(tmp_path / "state", tmp_path / "exports")
+    declarations = {
+        item["name"]: item["parameters"]
+        for item in build_v2_mcp_vertex_tools()[0]["functionDeclarations"]
+    }
+    for name in ("apply_scene", "inspect_and_render"):
+        server_schema = server._tool_manager.get_tool(name).parameters
+        assert set(declarations[name]["properties"]) == set(server_schema["properties"])
+        assert set(declarations[name]["required"]) == set(server_schema["required"])
+
+    scene = declarations["apply_scene"]["properties"]
+    assert set(scene["physicsPolicy"]["enum"]) == VALID_PHYSICS_POLICIES
+    render = declarations["inspect_and_render"]["properties"]
+    assert set(render["modes"]["items"]["enum"]) == {
+        "summary", "y_slices", "walkability", "render"
+    }
+    assert set(render["views"]["items"]["enum"]) == {"iso", "front", "top", "section"}
+    assert '"flat"|"hill"|"mountain"|"plateau"|"valley"|"island"' in (
+        _V2_MCP_SYSTEM_INSTRUCTION
+    )
 
 
 def _load_v2_fixture(case_id: str) -> dict[str, Any]:

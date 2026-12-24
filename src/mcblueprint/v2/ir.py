@@ -286,7 +286,7 @@ class TerrainDeclNode:
     caves: float = 0.0
     water_level: int | None = None
     vegetation: float = 0.5
-    noise_scale: float = 64.0
+    noise_scale: float | None = None
     noise_octaves: int = 5
     noise_persistence: float = 0.5
     overhangs: bool = True
@@ -1640,6 +1640,7 @@ class _Parser:
                 water_level = raw["waterLevel"]
 
         noise_raw = raw.get("noise")
+        noise_scale: float | None
         if noise_raw is not None:
             if not isinstance(noise_raw, Mapping):
                 self.add_error(
@@ -1648,7 +1649,7 @@ class _Parser:
                     "noise は {scale, octaves, persistence} オブジェクトが必要です。",
                     node_id=nid,
                 )
-                noise_scale, noise_octaves, noise_persistence = (64.0, 5, 0.5)
+                noise_scale, noise_octaves, noise_persistence = (None, 5, 0.5)
             else:
                 self._check_unknown_keys(
                     noise_raw,
@@ -1656,17 +1657,17 @@ class _Parser:
                     f"{path}.noise",
                     node_id=nid,
                 )
-                s_val = noise_raw.get("scale", 64.0)
+                s_val = noise_raw.get("scale")
                 o_val = noise_raw.get("octaves", 5)
                 p_val = noise_raw.get("persistence", 0.5)
-                if not self._is_finite_number(s_val) or float(s_val) <= 0:
+                if s_val is not None and (not self._is_finite_number(s_val) or float(s_val) <= 0):
                     self.add_error(
                         "INVALID_VALUE",
                         f"{path}.noise.scale",
                         "noise.scale は 0 より大きい数値が必要です。",
                         node_id=nid,
                     )
-                    s_val = 64.0
+                    s_val = None
                 if not self._is_int(o_val) or not (1 <= o_val <= 8):
                     self.add_error(
                         "INVALID_VALUE",
@@ -1683,9 +1684,11 @@ class _Parser:
                         node_id=nid,
                     )
                     p_val = 0.5
-                noise_scale, noise_octaves, noise_persistence = float(s_val), o_val, float(p_val)
+                noise_scale = float(s_val) if s_val is not None else None
+                noise_octaves, noise_persistence = o_val, float(p_val)
         else:
-            noise_scale, noise_octaves, noise_persistence = default_noise_from_mapping(None)
+            _, noise_octaves, noise_persistence = default_noise_from_mapping(None)
+            noise_scale = None
 
         overhangs = raw.get("overhangs", True)
         if not isinstance(overhangs, bool):

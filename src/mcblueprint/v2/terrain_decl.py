@@ -93,6 +93,7 @@ def resolve_terrain_density(
         spec.terrain_settings(),
         spec.seed,
         clearance=spec.clearance,
+        organic=True,
     )
     density = plan_density(
         field,
@@ -100,6 +101,7 @@ def resolve_terrain_density(
         arches=spec.arches,
         main_cave=spec.main_cave,
         entrances=spec.entrances,
+        natural_features=True,
     )
     _PLAN_CACHE[cache_key] = density
     if len(_PLAN_CACHE) > _MAX_CACHE_ENTRIES:
@@ -143,11 +145,19 @@ def apply_terrain_density(
     op.apply(ctx)
 
 
-def default_noise_from_mapping(raw: Mapping[str, Any] | None) -> tuple[float, int, float]:
+def adaptive_noise_scale(bounds: AABB) -> float:
+    """terrain_decl の noise.scale 未指定時に bounds の水平寸法へ適応した波長を返す。"""
+    return min(64.0, max(16.0, min(bounds.size.x, bounds.size.z) * 0.65))
+
+
+def default_noise_from_mapping(
+    raw: Mapping[str, Any] | None, *, bounds: AABB | None = None
+) -> tuple[float, int, float]:
+    default_scale = adaptive_noise_scale(bounds) if bounds is not None else 64.0
     if raw is None:
-        return (64.0, 5, 0.5)
+        return (default_scale, 5, 0.5)
     return (
-        float(raw.get("scale", 64.0)),
+        float(raw.get("scale", default_scale)),
         int(raw.get("octaves", 5)),
         float(raw.get("persistence", 0.5)),
     )

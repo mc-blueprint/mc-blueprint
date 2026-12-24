@@ -3,13 +3,20 @@
 from __future__ import annotations
 
 import random
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal
 
 from mcblueprint.model.block import BlockState
 from mcblueprint.model.vec import AABB, Vec3
 from mcblueprint.operations.base import derive_seed, intersect
 from mcblueprint.operations.replace import matches
+from mcblueprint.v2.block_index import (
+    DEFAULT_MINECRAFT_VERSION,
+    BlockIndex,
+    BlockRecord,
+    load_block_index,
+)
 from mcblueprint.volume import BlockVolume, CellAttributes, RegionVolume
 
 SurfacePlacementMode = Literal["above", "replace"]
@@ -48,6 +55,7 @@ class CompiledSurfaceLayer:
     attributes: CellAttributes
     on_conflict: str
     stage: int = 5
+    minecraft_version: str = DEFAULT_MINECRAFT_VERSION
 
     def _is_air(self, state: BlockState | None) -> bool:
         return state is None or state.id in (
@@ -56,12 +64,83 @@ class CompiledSurfaceLayer:
             "minecraft:void_air",
         )
 
-    def _is_surface_candidate(self, state: BlockState | None) -> bool:
+    @staticmethod
+    def _effective_props(state: BlockState, rec: BlockRecord) -> dict[str, str]:
+        if not state.properties:
+            return dict(rec.default_properties)
+        props = dict(rec.default_properties)
+        props.update(state.properties)
+        return props
+
+    @staticmethod
+    def _resolve_down_support_requirement(
+        place_rec: BlockRecord, eff_props: Mapping[str, str]
+    ) -> str | None:
+        sr = place_rec.survival_rule
+        kind = sr.kind
+        face = sr.face
+        required = sr.required_support
+        if sr.when_rules:
+            matched: list[Mapping[str, Any]] = [
+                rule
+                for rule in sr.when_rules
+                if all(eff_props.get(k) == v for k, v in rule.get("when", {}).items())
+            ]
+            if matched:
+                best = max(matched, key=lambda r: len(r.get("when", {})))
+                kind = str(best.get("kind", kind))
+                face = best.get("face", face)
+                required = best.get("requiredSupport", required)
+        if place_rec.physics.gravity or kind == "gravity":
+            return "non_replaceable"
+        if kind in ("solid_support", "carpet_like", "snow_layer"):
+            if face == "down" or (face == "attached" and eff_props.get("face") == "floor"):
+                return required
+        return None
+
+    def _is_surface_candidate(
+        self,
+        state: BlockState | None,
+        attrs: CellAttributes,
+        bindex: BlockIndex,
+    ) -> bool:
         if state is None:
             return False
         if self.on_blocks is not None:
             return any(matches(state, pat) for pat in self.on_blocks)
-        return state.id not in _NON_SOLID_IDS
+        if state.id in _NON_SOLID_IDS:
+            return False
+        if attrs.role == "terrain.vegetation":
+            return False
+        rec = bindex.get(state.id)
+        if rec is not None and (rec.physics.replaceable or not rec.is_self_supporting):
+            return False
+        return True
+
+    def _can_support_above(
+        self,
+        surf_state: BlockState,
+        bindex: BlockIndex,
+        required_support: str | None,
+    ) -> bool:
+        if required_support is None:
+            return True
+        surf_rec = bindex.get(surf_state.id)
+        if surf_rec is None:
+            return False
+        if required_support == "non_replaceable":
+            return not surf_rec.physics.replaceable
+        surf_eff = self._effective_props(surf_state, surf_rec)
+        flags = surf_rec.support_for_state(surf_eff, "up")
+        if required_support == "full":
+            return flags.full
+        if required_support == "center":
+            return flags.center
+        if required_support == "rigid":
+            return flags.rigid
+        if required_support == "non_air_or_carpet_support":
+            return flags.carpet_support
+        return True
 
     def _column_top_y(
         self,
@@ -109,6 +188,15 @@ class CompiledSurfaceLayer:
         else:
             scan_min_y, scan_max_y = self.box.min.y, self.box.max.y
 
+        bindex = load_block_index(self.minecraft_version)
+        required_support: str | None = None
+        if self.placement == "above":
+            place_rec = bindex.get(self.state.id)
+            if place_rec is not None:
+                required_support = self._resolve_down_support_requirement(
+                    place_rec, self._effective_props(self.state, place_rec)
+                )
+
         # 4 近傍傾斜算出のため XZ に 1 セルの余白を取って列最高標高をキャッシュ
         top_cache: dict[tuple[int, int], int | None] = {}
         for z in range(xz_min_z - 1, xz_max_z + 2):
@@ -139,11 +227,16 @@ class CompiledSurfaceLayer:
 
                     surf_pos = Vec3(x, surf_y, z)
                     surf_state = ref.get(surf_pos)
-                    if not self._is_surface_candidate(surf_state):
+                    surf_attrs = ref.attributes(surf_pos)
+                    if not self._is_surface_candidate(surf_state, surf_attrs, bindex):
                         continue
                     assert surf_state is not None
                     if self.exclude_blocks and any(
                         matches(surf_state, pat) for pat in self.exclude_blocks
+                    ):
+                        continue
+                    if self.placement == "above" and not self._can_support_above(
+                        surf_state, bindex, required_support
                     ):
                         continue
 

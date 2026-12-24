@@ -41,6 +41,7 @@ from mcblueprint.v2.roof import ResolvedRoofMaterials, generate_tapered_roof_cel
 from mcblueprint.v2.surface_layer import CompiledSurfaceLayer
 from mcblueprint.v2.terrain_decl import (
     TerrainDeclSpec,
+    adaptive_noise_scale,
     apply_terrain_density,
     resolve_terrain_density,
     terrain_world_bounds,
@@ -938,6 +939,11 @@ class _Compiler:
         nid = node.meta.node_id
         local_bounds = AABB.of(node.start, node.end)
         eff_seed = node.seed if node.seed is not None else self.scene.seed
+        noise_scale = (
+            node.noise_scale
+            if node.noise_scale is not None
+            else adaptive_noise_scale(local_bounds)
+        )
         spec = TerrainDeclSpec(
             bounds=local_bounds,
             kind=node.kind,
@@ -948,7 +954,7 @@ class _Compiler:
             caves=node.caves,
             water_level=node.water_level,
             vegetation=node.vegetation,
-            noise_scale=node.noise_scale,
+            noise_scale=noise_scale,
             noise_octaves=node.noise_octaves,
             noise_persistence=node.noise_persistence,
             overhangs=node.overhangs,
@@ -1059,6 +1065,7 @@ class _Compiler:
                 attributes=surface_attrs,
                 on_conflict=eff_conflict,
                 stage=stage,
+                minecraft_version=self.scene.minecraft_version,
             )
         )
 
