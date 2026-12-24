@@ -1,0 +1,849 @@
+{
+  "schemaVersion": 1,
+  "recordType": "v2-comparison-report",
+  "experimentId": "issue-303-v2-comparison-gemini4",
+  "generatedAt": "2026-12-24T03:41:40Z",
+  "parentModel": "gemini-4-neon",
+  "parentEffort": "default",
+  "notes": "GCP Vertex AI (gemini-4-neon, effort=default) 実測比較実験。ユーザー目視評価反映済み（建築 3 課題通過・山岳地形不通過）。",
+  "cases": [
+    {
+      "caseId": "japanese_house",
+      "title": "和風住宅",
+      "prompt": "Minecraft Java Edition 26.4.1 向けに、19x15x15 以内で伝統的な和風住宅を設計せよ。基礎は石レンガ、床はトウヒ板、白漆喰調の壁に濃色の木軸組（柱・梁）、左右対称で等間隔の柱間・窓割り、正面中央の玄関扉、深い軒先を持つ寄棟または入母屋系の暗色瓦屋根を備えること。Nether・End 等のファンタジー系ブロックは使用禁止とし、vanilla_paste ポリシーで物理破綻ゼロを満たすこと。",
+      "minecraftVersion": "26.4.1",
+      "physicsPolicy": "vanilla_paste",
+      "allowFantasy": false,
+      "expectedSize": [
+        19,
+        15,
+        15
+      ],
+      "seed": 7,
+      "expectedChecks": [
+        "白壁と濃色木軸組の配色整合",
+        "柱間・窓割りの反復ずれ 0 件",
+        "寄棟/入母屋系屋根と軒先の成立",
+        "世界観不整合ブロック混入 0 件",
+        "vanilla_paste 物理違反 0 件",
+        "宣言サイズ 19x15x15 以内"
+      ],
+      "repetitionCheckMode": "span_or_x_symmetry",
+      "renderViews": [
+        "iso",
+        "front",
+        "top"
+      ],
+      "lighting": "inspection"
+    },
+    {
+      "caseId": "medieval_tower",
+      "title": "中世丸塔",
+      "prompt": "Minecraft Java Edition 26.4.1 向けに、25x32x25 以内で中世の石造丸塔を設計せよ。石基壇の上に円筒状の石壁を立ち上げ、均等配置の開口と上階床、円錐状の赤レンガ屋根、頂部の旗または屋上細部を備えること。Nether・End 等のファンタジー系ブロックは使用禁止とし、vanilla_paste ポリシーで物理破綻ゼロを満たすこと。",
+      "minecraftVersion": "26.4.1",
+      "physicsPolicy": "vanilla_paste",
+      "allowFantasy": false,
+      "expectedSize": [
+        25,
+        32,
+        25
+      ],
+      "seed": 11,
+      "expectedChecks": [
+        "円筒石壁と円錐屋根の造形整合",
+        "円周・軸対称構造の反復ずれ 0 件",
+        "開口と屋上細部の成立",
+        "世界観不整合ブロック混入 0 件",
+        "vanilla_paste 物理違反 0 件",
+        "宣言サイズ 25x32x25 以内"
+      ],
+      "repetitionCheckMode": "span_or_radial_symmetry",
+      "renderViews": [
+        "iso",
+        "front",
+        "top"
+      ],
+      "lighting": "inspection"
+    },
+    {
+      "caseId": "mountain_terrain",
+      "title": "山岳（自然地形）",
+      "prompt": "Minecraft Java Edition 26.4.1 向けに、48x40x48 以内で立体的な山岳自然地形を設計せよ。起伏のある山体・主洞窟と開口・石アーチ・高所から湖へ落ちる滝・山頂付近の積雪・地表植生を一体空間として構成すること。Nether・End 等のファンタジー系ブロックは使用禁止とし、vanilla_paste ポリシーで物理破綻ゼロを満たすこと。",
+      "minecraftVersion": "26.4.1",
+      "physicsPolicy": "vanilla_paste",
+      "allowFantasy": false,
+      "expectedSize": [
+        48,
+        40,
+        48
+      ],
+      "seed": 23,
+      "expectedChecks": [
+        "洞窟・石アーチ・滝・湖・山頂積雪・植生の一体合成",
+        "世界観不整合ブロック混入 0 件",
+        "vanilla_paste 物理違反 0 件",
+        "宣言サイズ 48x40x48 以内"
+      ],
+      "repetitionCheckMode": "none",
+      "renderViews": [
+        "iso",
+        "front",
+        "top"
+      ],
+      "lighting": "inspection"
+    },
+    {
+      "caseId": "medieval_castle",
+      "title": "中世城郭",
+      "prompt": "Minecraft Java Edition 26.4.1 向けに、51x32x51 以内で中世城郭を設計せよ。外周を囲む環状堀と石または木製の橋、段状の丘と中庭、規則的な胸壁を持つ外壁、四隅の隅櫓（塔）、中央主棟を備えること。Nether・End 等のファンタジー系ブロックは使用禁止とし、vanilla_paste ポリシーで物理破綻ゼロを満たすこと。",
+      "minecraftVersion": "26.4.1",
+      "physicsPolicy": "vanilla_paste",
+      "allowFantasy": false,
+      "expectedSize": [
+        51,
+        32,
+        51
+      ],
+      "seed": 17,
+      "expectedChecks": [
+        "段状の丘・環状堀・橋・外壁・四隅塔・中央主棟の全体構成",
+        "外壁・胸壁・四隅塔の反復ずれ 0 件",
+        "世界観不整合ブロック混入 0 件",
+        "vanilla_paste 物理違反 0 件",
+        "宣言サイズ 51x32x51 以内"
+      ],
+      "repetitionCheckMode": "span_or_perimeter_symmetry",
+      "renderViews": [
+        "iso",
+        "front",
+        "top"
+      ],
+      "lighting": "inspection"
+    }
+  ],
+  "results": [
+    {
+      "caseId": "japanese_house",
+      "path": "v1_make",
+      "minecraftVersion": "26.4.1",
+      "succeeded": false,
+      "error": "Resolve: BuildSpec.features: ['porch', 'veranda', 'lanterns', 'shoji_windows', 'deep_eaves', 'irimoya_roof'] is not of type 'object'",
+      "worldview": null,
+      "physics": null,
+      "repetition": null,
+      "size": null,
+      "efficiency": {
+        "inputTokens": 11708,
+        "outputTokens": 23558,
+        "thoughtsTokens": 10472,
+        "totalTokens": 35266,
+        "cachedInputTokens": null,
+        "cacheCreationTokens": null,
+        "imageTokens": null,
+        "apiCalls": 2,
+        "roundTrips": 2,
+        "errorFixRoundTrips": 1,
+        "elapsedMs": 207406.0,
+        "actualModel": "gemini-4-neon",
+        "actualEffort": "default",
+        "estimatedCostUsd": 0.388494,
+        "costStatus": "estimated",
+        "measurementMode": "measured"
+      }
+    },
+    {
+      "caseId": "japanese_house",
+      "path": "v1_direct_json",
+      "minecraftVersion": "26.4.1",
+      "succeeded": true,
+      "error": null,
+      "worldview": {
+        "allowFantasy": false,
+        "disallowedBlockTypes": [],
+        "disallowedBlockTypeCount": 0,
+        "disallowedCellCount": 0,
+        "perBlockCounts": {}
+      },
+      "physics": {
+        "policy": "vanilla_paste",
+        "checkedCells": 1195,
+        "violationGroupCount": 0,
+        "violationCellCount": 0,
+        "isValid": true,
+        "unverifiedScopeCount": 0,
+        "violationCodes": {}
+      },
+      "repetition": {
+        "mode": "span_or_x_symmetry",
+        "applicable": true,
+        "driftCount": 0,
+        "spanDiagnosticErrors": 0,
+        "slotMismatchCount": 0,
+        "symmetryMismatchCells": 0,
+        "symmetryRatio": 1.0,
+        "details": []
+      },
+      "size": {
+        "declaredSize": [
+          19,
+          15,
+          15
+        ],
+        "actualSize": [
+          19,
+          15,
+          15
+        ],
+        "nonAirCells": 1195,
+        "sizeMismatch": false
+      },
+      "efficiency": {
+        "inputTokens": 778,
+        "outputTokens": 39901,
+        "thoughtsTokens": 31401,
+        "totalTokens": 40679,
+        "cachedInputTokens": null,
+        "cacheCreationTokens": null,
+        "imageTokens": null,
+        "apiCalls": 1,
+        "roundTrips": 1,
+        "errorFixRoundTrips": 0,
+        "elapsedMs": 361031.0,
+        "actualModel": "gemini-4-neon",
+        "actualEffort": "default",
+        "estimatedCostUsd": 0.600849,
+        "costStatus": "estimated",
+        "measurementMode": "measured"
+      }
+    },
+    {
+      "caseId": "japanese_house",
+      "path": "v2_mcp",
+      "minecraftVersion": "26.4.1",
+      "succeeded": true,
+      "error": null,
+      "worldview": {
+        "allowFantasy": false,
+        "disallowedBlockTypes": [],
+        "disallowedBlockTypeCount": 0,
+        "disallowedCellCount": 0,
+        "perBlockCounts": {}
+      },
+      "physics": {
+        "policy": "vanilla_paste",
+        "checkedCells": 989,
+        "violationGroupCount": 0,
+        "violationCellCount": 0,
+        "isValid": true,
+        "unverifiedScopeCount": 0,
+        "violationCodes": {}
+      },
+      "repetition": {
+        "mode": "span_or_x_symmetry",
+        "applicable": true,
+        "driftCount": 0,
+        "spanDiagnosticErrors": 0,
+        "slotMismatchCount": 0,
+        "symmetryMismatchCells": 0,
+        "symmetryRatio": 1.0,
+        "details": []
+      },
+      "size": {
+        "declaredSize": [
+          19,
+          15,
+          15
+        ],
+        "actualSize": [
+          17,
+          14,
+          14
+        ],
+        "nonAirCells": 989,
+        "sizeMismatch": false
+      },
+      "efficiency": {
+        "inputTokens": 220980,
+        "outputTokens": 27755,
+        "thoughtsTokens": 16733,
+        "totalTokens": 248735,
+        "cachedInputTokens": 167307,
+        "cacheCreationTokens": null,
+        "imageTokens": null,
+        "apiCalls": 8,
+        "roundTrips": 8,
+        "errorFixRoundTrips": 0,
+        "elapsedMs": 286594.0,
+        "actualModel": "gemini-4-neon",
+        "actualEffort": "default",
+        "estimatedCostUsd": 0.70282425,
+        "costStatus": "estimated",
+        "measurementMode": "measured"
+      }
+    },
+    {
+      "caseId": "medieval_tower",
+      "path": "v1_make",
+      "minecraftVersion": "26.4.1",
+      "succeeded": false,
+      "error": "Resolve: BuildSpec.features: ['round', 'plinth', 'windows', 'floors', 'conical_roof', 'flag'] is not of type 'object'",
+      "worldview": null,
+      "physics": null,
+      "repetition": null,
+      "size": null,
+      "efficiency": {
+        "inputTokens": 7678,
+        "outputTokens": 10253,
+        "thoughtsTokens": 8782,
+        "totalTokens": 17931,
+        "cachedInputTokens": null,
+        "cacheCreationTokens": null,
+        "imageTokens": null,
+        "apiCalls": 2,
+        "roundTrips": 2,
+        "errorFixRoundTrips": 1,
+        "elapsedMs": 117782.0,
+        "actualModel": "gemini-4-neon",
+        "actualEffort": "default",
+        "estimatedCostUsd": 0.176829,
+        "costStatus": "estimated",
+        "measurementMode": "measured"
+      }
+    },
+    {
+      "caseId": "medieval_tower",
+      "path": "v1_direct_json",
+      "minecraftVersion": "26.4.1",
+      "succeeded": false,
+      "error": "Blueprint 検証エラー (23件): operations[0]: Unknown property: hollow.; operations[104]: Unknown property: hollow.; operations[10]: Unknown property: hollow.; operations[117]: Unknown property: hollow.; operations[118]: Unknown property: hollow.; operations[119]: Unknown property: hollow.; operations[11]: Unknown property: hollow.; operations[120]: Unknown property: hollow.; operations[121]: Unknown property: hollow.; operations[122]: Unknown property: hollow.",
+      "worldview": null,
+      "physics": null,
+      "repetition": null,
+      "size": null,
+      "efficiency": {
+        "inputTokens": 35373,
+        "outputTokens": 41806,
+        "thoughtsTokens": 30198,
+        "totalTokens": 77179,
+        "cachedInputTokens": null,
+        "cacheCreationTokens": null,
+        "imageTokens": null,
+        "apiCalls": 2,
+        "roundTrips": 2,
+        "errorFixRoundTrips": 1,
+        "elapsedMs": 382265.0,
+        "actualModel": "gemini-4-neon",
+        "actualEffort": "default",
+        "estimatedCostUsd": 0.733209,
+        "costStatus": "estimated",
+        "measurementMode": "measured"
+      }
+    },
+    {
+      "caseId": "medieval_tower",
+      "path": "v2_mcp",
+      "minecraftVersion": "26.4.1",
+      "succeeded": true,
+      "error": null,
+      "worldview": {
+        "allowFantasy": false,
+        "disallowedBlockTypes": [],
+        "disallowedBlockTypeCount": 0,
+        "disallowedCellCount": 0,
+        "perBlockCounts": {}
+      },
+      "physics": {
+        "policy": "vanilla_paste",
+        "checkedCells": 2112,
+        "violationGroupCount": 0,
+        "violationCellCount": 0,
+        "isValid": true,
+        "unverifiedScopeCount": 0,
+        "violationCodes": {}
+      },
+      "repetition": {
+        "mode": "span_or_radial_symmetry",
+        "applicable": true,
+        "driftCount": 1489,
+        "spanDiagnosticErrors": 0,
+        "slotMismatchCount": 0,
+        "symmetryMismatchCells": 1489,
+        "symmetryRatio": 0.6475,
+        "details": [
+          "対称性不一致セル: 1489/4224 (一致率 64.75%)"
+        ]
+      },
+      "size": {
+        "declaredSize": [
+          25,
+          32,
+          25
+        ],
+        "actualSize": [
+          17,
+          32,
+          19
+        ],
+        "nonAirCells": 2112,
+        "sizeMismatch": false
+      },
+      "efficiency": {
+        "inputTokens": 251728,
+        "outputTokens": 42974,
+        "thoughtsTokens": 24312,
+        "totalTokens": 294702,
+        "cachedInputTokens": 186438,
+        "cacheCreationTokens": null,
+        "imageTokens": null,
+        "apiCalls": 8,
+        "roundTrips": 8,
+        "errorFixRoundTrips": 0,
+        "elapsedMs": 402906.0,
+        "actualModel": "gemini-4-neon",
+        "actualEffort": "default",
+        "estimatedCostUsd": 0.9803085,
+        "costStatus": "estimated",
+        "measurementMode": "measured"
+      }
+    },
+    {
+      "caseId": "mountain_terrain",
+      "path": "v1_make",
+      "minecraftVersion": "26.4.1",
+      "succeeded": false,
+      "error": "Resolve: BuildSpec.features: ['cave', 'stone_arch', 'waterfall', 'lake', 'snow', 'vegetation'] is not of type 'object'",
+      "worldview": null,
+      "physics": null,
+      "repetition": null,
+      "size": null,
+      "efficiency": {
+        "inputTokens": 8948,
+        "outputTokens": 10488,
+        "thoughtsTokens": 9151,
+        "totalTokens": 19436,
+        "cachedInputTokens": null,
+        "cacheCreationTokens": null,
+        "imageTokens": null,
+        "apiCalls": 3,
+        "roundTrips": 2,
+        "errorFixRoundTrips": 1,
+        "elapsedMs": 101203.0,
+        "actualModel": "gemini-4-neon",
+        "actualEffort": "default",
+        "estimatedCostUsd": 0.184164,
+        "costStatus": "estimated",
+        "measurementMode": "measured"
+      }
+    },
+    {
+      "caseId": "mountain_terrain",
+      "path": "v1_direct_json",
+      "minecraftVersion": "26.4.1",
+      "succeeded": true,
+      "error": null,
+      "worldview": {
+        "allowFantasy": false,
+        "disallowedBlockTypes": [],
+        "disallowedBlockTypeCount": 0,
+        "disallowedCellCount": 0,
+        "perBlockCounts": {}
+      },
+      "physics": {
+        "policy": "vanilla_paste",
+        "checkedCells": 29695,
+        "violationGroupCount": 0,
+        "violationCellCount": 0,
+        "isValid": true,
+        "unverifiedScopeCount": 524,
+        "violationCodes": {}
+      },
+      "repetition": {
+        "mode": "none",
+        "applicable": false,
+        "driftCount": 0,
+        "spanDiagnosticErrors": 0,
+        "slotMismatchCount": 0,
+        "symmetryMismatchCells": 0,
+        "symmetryRatio": null,
+        "details": []
+      },
+      "size": {
+        "declaredSize": [
+          48,
+          40,
+          48
+        ],
+        "actualSize": [
+          48,
+          40,
+          48
+        ],
+        "nonAirCells": 29695,
+        "sizeMismatch": false
+      },
+      "efficiency": {
+        "inputTokens": 39142,
+        "outputTokens": 56205,
+        "thoughtsTokens": 30248,
+        "totalTokens": 95347,
+        "cachedInputTokens": null,
+        "cacheCreationTokens": null,
+        "imageTokens": null,
+        "apiCalls": 2,
+        "roundTrips": 2,
+        "errorFixRoundTrips": 1,
+        "elapsedMs": 486109.0,
+        "actualModel": "gemini-4-neon",
+        "actualEffort": "default",
+        "estimatedCostUsd": 0.960501,
+        "costStatus": "estimated",
+        "measurementMode": "measured"
+      }
+    },
+    {
+      "caseId": "mountain_terrain",
+      "path": "v2_mcp",
+      "minecraftVersion": "26.4.1",
+      "succeeded": true,
+      "error": null,
+      "worldview": {
+        "allowFantasy": false,
+        "disallowedBlockTypes": [],
+        "disallowedBlockTypeCount": 0,
+        "disallowedCellCount": 0,
+        "perBlockCounts": {}
+      },
+      "physics": {
+        "policy": "vanilla_paste",
+        "checkedCells": 26546,
+        "violationGroupCount": 1,
+        "violationCellCount": 1,
+        "isValid": false,
+        "unverifiedScopeCount": 5237,
+        "violationCodes": {
+          "UNSUPPORTED_BLOCK": 1
+        }
+      },
+      "repetition": {
+        "mode": "none",
+        "applicable": false,
+        "driftCount": 0,
+        "spanDiagnosticErrors": 0,
+        "slotMismatchCount": 0,
+        "symmetryMismatchCells": 0,
+        "symmetryRatio": null,
+        "details": []
+      },
+      "size": {
+        "declaredSize": [
+          48,
+          40,
+          48
+        ],
+        "actualSize": [
+          48,
+          40,
+          48
+        ],
+        "nonAirCells": 26546,
+        "sizeMismatch": false
+      },
+      "efficiency": {
+        "inputTokens": 103265,
+        "outputTokens": 18900,
+        "thoughtsTokens": 10499,
+        "totalTokens": 122165,
+        "cachedInputTokens": 76526,
+        "cacheCreationTokens": null,
+        "imageTokens": null,
+        "apiCalls": 8,
+        "roundTrips": 8,
+        "errorFixRoundTrips": 0,
+        "elapsedMs": 201532.0,
+        "actualModel": "gemini-4-neon",
+        "actualEffort": "default",
+        "estimatedCostUsd": 0.4211115,
+        "costStatus": "estimated",
+        "measurementMode": "measured"
+      }
+    },
+    {
+      "caseId": "medieval_castle",
+      "path": "v1_make",
+      "minecraftVersion": "26.4.1",
+      "succeeded": false,
+      "error": "Resolve: BuildSpec.features: ['moat', 'bridge', 'courtyard', 'battlements', 'corner_towers', 'keep', 'gatehouse'] is not of type 'object'",
+      "worldview": null,
+      "physics": null,
+      "repetition": null,
+      "size": null,
+      "efficiency": {
+        "inputTokens": 12759,
+        "outputTokens": 14028,
+        "thoughtsTokens": 11076,
+        "totalTokens": 26787,
+        "cachedInputTokens": null,
+        "cacheCreationTokens": null,
+        "imageTokens": null,
+        "apiCalls": 2,
+        "roundTrips": 2,
+        "errorFixRoundTrips": 1,
+        "elapsedMs": 144781.0,
+        "actualModel": "gemini-4-neon",
+        "actualEffort": "default",
+        "estimatedCostUsd": 0.248697,
+        "costStatus": "estimated",
+        "measurementMode": "measured"
+      }
+    },
+    {
+      "caseId": "medieval_castle",
+      "path": "v1_direct_json",
+      "minecraftVersion": "26.4.1",
+      "succeeded": true,
+      "error": null,
+      "worldview": {
+        "allowFantasy": false,
+        "disallowedBlockTypes": [],
+        "disallowedBlockTypeCount": 0,
+        "disallowedCellCount": 0,
+        "perBlockCounts": {}
+      },
+      "physics": {
+        "policy": "vanilla_paste",
+        "checkedCells": 21140,
+        "violationGroupCount": 3,
+        "violationCellCount": 178,
+        "isValid": false,
+        "unverifiedScopeCount": 1521,
+        "violationCodes": {
+          "ADJACENT_STATE_MISMATCH": 178
+        }
+      },
+      "repetition": {
+        "mode": "span_or_perimeter_symmetry",
+        "applicable": true,
+        "driftCount": 2241,
+        "spanDiagnosticErrors": 0,
+        "slotMismatchCount": 0,
+        "symmetryMismatchCells": 2241,
+        "symmetryRatio": 0.947,
+        "details": [
+          "対称性不一致セル: 2241/42280 (一致率 94.70%)"
+        ]
+      },
+      "size": {
+        "declaredSize": [
+          51,
+          32,
+          51
+        ],
+        "actualSize": [
+          51,
+          32,
+          51
+        ],
+        "nonAirCells": 21140,
+        "sizeMismatch": false
+      },
+      "efficiency": {
+        "inputTokens": 756,
+        "outputTokens": 46045,
+        "thoughtsTokens": 29692,
+        "totalTokens": 46801,
+        "cachedInputTokens": null,
+        "cacheCreationTokens": null,
+        "imageTokens": null,
+        "apiCalls": 1,
+        "roundTrips": 1,
+        "errorFixRoundTrips": 0,
+        "elapsedMs": 410969.0,
+        "actualModel": "gemini-4-neon",
+        "actualEffort": "default",
+        "estimatedCostUsd": 0.692943,
+        "costStatus": "estimated",
+        "measurementMode": "measured"
+      }
+    },
+    {
+      "caseId": "medieval_castle",
+      "path": "v2_mcp",
+      "minecraftVersion": "26.4.1",
+      "succeeded": true,
+      "error": null,
+      "worldview": {
+        "allowFantasy": false,
+        "disallowedBlockTypes": [],
+        "disallowedBlockTypeCount": 0,
+        "disallowedCellCount": 0,
+        "perBlockCounts": {}
+      },
+      "physics": {
+        "policy": "vanilla_paste",
+        "checkedCells": 20523,
+        "violationGroupCount": 0,
+        "violationCellCount": 0,
+        "isValid": true,
+        "unverifiedScopeCount": 1489,
+        "violationCodes": {}
+      },
+      "repetition": {
+        "mode": "span_or_perimeter_symmetry",
+        "applicable": true,
+        "driftCount": 0,
+        "spanDiagnosticErrors": 0,
+        "slotMismatchCount": 0,
+        "symmetryMismatchCells": 0,
+        "symmetryRatio": 1.0,
+        "details": []
+      },
+      "size": {
+        "declaredSize": [
+          51,
+          32,
+          51
+        ],
+        "actualSize": [
+          51,
+          31,
+          51
+        ],
+        "nonAirCells": 20523,
+        "sizeMismatch": false
+      },
+      "efficiency": {
+        "inputTokens": 285116,
+        "outputTokens": 50178,
+        "thoughtsTokens": 10248,
+        "totalTokens": 335294,
+        "cachedInputTokens": 208001,
+        "cacheCreationTokens": null,
+        "imageTokens": null,
+        "apiCalls": 8,
+        "roundTrips": 8,
+        "errorFixRoundTrips": 0,
+        "elapsedMs": 444812.0,
+        "actualModel": "gemini-4-neon",
+        "actualEffort": "default",
+        "estimatedCostUsd": 1.14001575,
+        "costStatus": "estimated",
+        "measurementMode": "measured"
+      }
+    }
+  ],
+  "visualEvaluations": {
+    "japanese_house": {
+      "status": "v2_superior",
+      "vsV1Make": "v2_superior",
+      "vsV1DirectJson": "v2_superior",
+      "reviewer": "user",
+      "notes": "ユーザー目視通過"
+    },
+    "medieval_tower": {
+      "status": "v2_superior",
+      "vsV1Make": "v2_superior",
+      "vsV1DirectJson": "v2_superior",
+      "reviewer": "user",
+      "notes": "ユーザー目視通過（v1 両経路は生成失敗）"
+    },
+    "mountain_terrain": {
+      "status": "failed",
+      "vsV1Make": "tie",
+      "vsV1DirectJson": "v1_direct_json_superior",
+      "reviewer": "user",
+      "notes": "山岳地形はドーム状になるため不通過"
+    },
+    "medieval_castle": {
+      "status": "v2_superior",
+      "vsV1Make": "v2_superior",
+      "vsV1DirectJson": "v2_superior",
+      "reviewer": "user",
+      "notes": "ユーザー目視通過（v1 は物理違反 178 セル・反復ずれ 2,241 セル）"
+    }
+  },
+  "acceptance": {
+    "overallStatus": "failed",
+    "criteria": [
+      {
+        "criterionId": "worldview_zero",
+        "label": "世界観不整合ブロック混入 0 件",
+        "status": "passed",
+        "summary": "全 4 課題で世界観不整合ブロック混入 0 件を確認。",
+        "details": {}
+      },
+      {
+        "criterionId": "repetition_zero",
+        "label": "反復ずれ 0 件",
+        "status": "failed",
+        "summary": "反復ずれが検出されました: {'medieval_tower': 1489}",
+        "details": {
+          "failures": {
+            "medieval_tower": 1489
+          }
+        }
+      },
+      {
+        "criterionId": "physics_zero",
+        "label": "対象 PhysicsPolicy 物理違反 0 件",
+        "status": "failed",
+        "summary": "物理違反が検出されました: {'mountain_terrain': 1}",
+        "details": {
+          "failures": {
+            "mountain_terrain": 1
+          }
+        }
+      },
+      {
+        "criterionId": "size_consistent",
+        "label": "宣言サイズと実寸の整合",
+        "status": "passed",
+        "summary": "全 4 課題で宣言サイズ整合を確認。",
+        "details": {}
+      },
+      {
+        "criterionId": "token_reduction",
+        "label": "直接 Blueprint JSON 比での出力トークン大幅削減",
+        "status": "pending",
+        "summary": "実測トークン未取得の課題があるため未確定です: ['medieval_tower']",
+        "details": {
+          "unmeasuredCases": [
+            "medieval_tower"
+          ]
+        }
+      },
+      {
+        "criterionId": "visual_quality",
+        "label": "目視品質優位（v1 make 優位・直接 JSON 同等以上）",
+        "status": "failed",
+        "summary": "目視品質基準を満たさない課題があります: ['mountain_terrain']",
+        "details": {
+          "failedCases": [
+            "mountain_terrain"
+          ]
+        }
+      }
+    ],
+    "pendingReasons": [
+      "実測トークン未取得の課題があるため未確定です: ['medieval_tower']"
+    ],
+    "failedReasons": [
+      "反復ずれが検出されました: {'medieval_tower': 1489}",
+      "物理違反が検出されました: {'mountain_terrain': 1}",
+      "目視品質基準を満たさない課題があります: ['mountain_terrain']"
+    ]
+  },
+  "usageSummary": {
+    "totalApiCalls": 52,
+    "totalInputTokens": 978231,
+    "totalOutputTokens": 382091,
+    "totalThoughtsTokens": 222812,
+    "totalCachedInputTokens": 638272,
+    "totalImageTokens": 0,
+    "totalEstimatedCostUsd": 7.704332,
+    "costStatus": "estimated",
+    "observedModelVersions": [
+      "gemini-4-neon"
+    ],
+    "stopReason": null
+  }
+}

@@ -528,3 +528,60 @@ I から参照する要求と case ID は、城「中世風の巨大な城を設
 - **`baseline-blueprint`**：全 5 課題が 2 ターン目で機械検証・`.schem` 出力・初回 3D 表示計測を通過した。固定 3 視点（`iso` / `front` / `top`）の 3D 静止画に対するユーザー目視確認で 4 課題（`castle-medieval`、`town-medieval`、`terrain-mountain-relief-eroded`、`underground-city-medieval`）を `accepted` と確定した。`single-house` は SwiftShader 描画エラーにより静止画未出力のため、規約に従いユーザー未確認（`unknown`）のまま保持し受理成果へ計上していない。
 - **`buildspec`**：5 課題すべてが 3 ターン以内に BuildSpec の Resolve 段階スキーマ診断（未知のトップレベル項目、`features` の配列誤記や未知キー、`size` の文字列指定など）を解消できず、機械検証 0/5・受理成果 0 件に終わった。
 - **`small-model-buildspec`**：4 課題は Resolve 段階スキーマ診断で未通過だった。`single-house` のみ 3 ターン目で生成および機械評価 `STATUS passed`・`.schem` 出力まで到達したが、当時のハーネスが `mcblueprint make` の既定 3D プレビュー起動を抑止していなかったためプレビュー待機で子プロセスが終了し、記録上は `failure` となった（記録された生成時間 1,246.58 秒／待機含む 1,247.91 秒は待機時間を含むため性能実測値として使用しない）。なお、同試行の `buildspec.json` を `--set preview.enabled=false` で独立再検証したところ正常終了し、実験時に出力された `.schem` からの 3 視点静止画はユーザー目視確認でも問題なかったが、実験時と再生成後の `.schem` バイト列は一致しない。この独立再検証は正規実験の記録を置き換えるものではなく、NFR5 は未達のままとする。
+
+## v2 MCP ブロックネイティブ建築エンジン比較評価（Issue #303）
+
+v2 MCP 5 ツール経路（`v2_mcp`）と v1 既存 2 経路（`v1_make` / `v1_direct_json`）の同一親モデル比較実験を実施し、構造化レポートを [v2-comparison-gemini4.json](../evaluation/records/v2-comparison-gemini4.json) および [v2-comparison-gemini4.md](../evaluation/records/v2-comparison-gemini4.md) に記録した。代表 4 課題の定義は [v2-comparison-cases.json](../evaluation/cases/v2-comparison-cases.json) に固定している。
+
+### 実行条件と消費実績
+
+- **API・モデル**：GCP Vertex AI / `gemini-4-neon`（`effort: default`）。思考トークン（`thoughtsTokenCount`）は出力トークンへ合算し内訳を別記した。
+- **対象条件**：Minecraft Java Edition `26.4.1`、物理ポリシー `vanilla_paste`、`allowFantasy: false`、代表 4 課題（和風住宅・中世丸塔・山岳地形・中世城郭）× 3 経路の計 12 ケース。3D 静止画は固定 3 視点（`iso` / `front` / `top`、`lighting="inspection"`）で生成した。
+- **消費実績**：記録上 52 API calls（総入力 `978,231` token、うちキャッシュ入力 `638,272` token、総出力 `382,091` token、うち思考 `222,812` token、画像 `0` token、総推定費用 `$7.704332` USD・約 `$7.70` USD）。先行タイムアウト分を含む実累計は 56 calls。
+
+### 4 課題 × 3 経路の定量結果
+
+| 課題 | 経路 | 成否 | 世界観不整合(セル) | 物理違反(G/セル) | 反復ずれ | サイズ | 非空気ブロック数 | 入力 / 出力(思考) token | 往復 | 所要(ms) | 推定費用(USD) |
+| --- | --- | --- | ---: | ---: | ---: | --- | ---: | --- | ---: | ---: | ---: |
+| `japanese_house` | `v1_make` | NG | - | - | - | - | - | 11,708 / 23,558 (10,472) | 2 | 207,406.0 | 0.3885 |
+| `japanese_house` | `v1_direct_json` | OK | 0 | 0/0 | 0 | OK | 1,195 | 778 / 39,901 (31,401) | 1 | 361,031.0 | 0.6008 |
+| `japanese_house` | `v2_mcp` | OK | 0 | 0/0 | 0 | OK | 989 | 220,980 / 27,755 (16,733) | 8 | 286,594.0 | 0.7028 |
+| `medieval_tower` | `v1_make` | NG | - | - | - | - | - | 7,678 / 10,253 (8,782) | 2 | 117,782.0 | 0.1768 |
+| `medieval_tower` | `v1_direct_json` | NG | - | - | - | - | - | 35,373 / 41,806 (30,198) | 2 | 382,265.0 | 0.7332 |
+| `medieval_tower` | `v2_mcp` | OK | 0 | 0/0 | 1,489 | OK | 2,112 | 251,728 / 42,974 (24,312) | 8 | 402,906.0 | 0.9803 |
+| `mountain_terrain` | `v1_make` | NG | - | - | - | - | - | 8,948 / 10,488 (9,151) | 2 | 101,203.0 | 0.1842 |
+| `mountain_terrain` | `v1_direct_json` | OK | 0 | 0/0 | 0 | OK | 29,695 | 39,142 / 56,205 (30,248) | 2 | 486,109.0 | 0.9605 |
+| `mountain_terrain` | `v2_mcp` | OK | 0 | 1/1 | 0 | OK | 26,546 | 103,265 / 18,900 (10,499) | 8 | 201,532.0 | 0.4211 |
+| `medieval_castle` | `v1_make` | NG | - | - | - | - | - | 12,759 / 14,028 (11,076) | 2 | 144,781.0 | 0.2487 |
+| `medieval_castle` | `v1_direct_json` | OK | 0 | 3/178 | 2,241 | OK | 21,140 | 756 / 46,045 (29,692) | 1 | 410,969.0 | 0.6929 |
+| `medieval_castle` | `v2_mcp` | OK | 0 | 0/0 | 0 | OK | 20,523 | 285,116 / 50,178 (10,248) | 8 | 444,812.0 | 1.1400 |
+
+- `v1_make` は 4 課題すべてが BuildSpec の Resolve 段階（`BuildSpec.features` への配列誤記）で生成失敗した。
+- `v1_direct_json` は 3 課題で生成成功した一方、`medieval_tower` は未知プロパティ `hollow` による検証エラー（23 件）で失敗し、`medieval_castle` は `ADJACENT_STATE_MISMATCH` 178 セルおよび対称性不一致 2,241 セルを残した。
+- `v2_mcp` は 4 課題すべてで `.schem` / `.scene.json.gz` の生成まで到達した。
+
+### ユーザー目視判定
+
+成功した 7 ケース（4 課題・計 21 枚）の 3D 静止画（`lighting="inspection"`）に対するユーザー目視判定結果は次のとおり。
+
+| 課題 | 判定 | 記録状態 | 所見 |
+| --- | --- | --- | --- |
+| `japanese_house`（和風住宅） | 通過 | `v2_superior` | ユーザー目視通過 |
+| `medieval_tower`（中世丸塔） | 通過 | `v2_superior` | ユーザー目視通過（v1 両経路は生成失敗） |
+| `medieval_castle`（中世城郭） | 通過 | `v2_superior` | ユーザー目視通過（v1 は物理違反 178 セル・反復ずれ 2,241 セル） |
+| `mountain_terrain`（山岳地形） | 不通過 | `failed` | 山岳地形はドーム状になるため不通過 |
+
+建築 3 課題はすべて目視通過した一方、自然地形課題（`mountain_terrain`）は山体がドーム状になる造形上の問題により不通過となった。
+
+### `.github-private/docs/v2/requirements.md` §4 成功基準の判定（要件緩和なし）
+
+`evaluate_acceptance` による最終総合判定は **未達 (`failed`)**。
+
+| 基準 | 判定 | 根拠・数値 |
+| --- | --- | --- |
+| 世界観不整合ブロック混入 0 件 | **達成 (`passed`)** | 全 4 課題の `v2_mcp` で禁止ファンタジーブロック 0 セル。 |
+| 反復ずれ 0 件 | **未達 (`failed`)** | `medieval_tower` で反復ずれ 1,489 セルを検出（対称性不一致 1,489/4,224、一致率 64.75%）。他 3 課題は 0 件。 |
+| 対象 PhysicsPolicy 物理違反 0 件 | **未達 (`failed`)** | `mountain_terrain` で `UNSUPPORTED_BLOCK` 1 グループ / 1 セルが残存。建築 3 課題は 0 件。 |
+| 宣言サイズと実寸の整合 | **達成 (`passed`)** | 全 4 課題の `v2_mcp` で宣言サイズ内に収まり不整合 0 件。 |
+| 直接 Blueprint JSON 比での出力トークン大幅削減 | **未確定 (`pending`)** | `medieval_tower` の `v1_direct_json` が検証エラーで失敗し比較用実測値が欠落したため未確定（参考：両経路成功の 3 課題合計では直接 JSON `142,151` → v2 MCP `96,833` で 31.9% 削減）。 |
+| 目視品質優位（v1 make 優位・直接 JSON 同等以上） | **未達 (`failed`)** | 建築 3 課題は通過（`v2_superior`）したが、`mountain_terrain` がドーム状造形のため不通過（`failed`）。 |

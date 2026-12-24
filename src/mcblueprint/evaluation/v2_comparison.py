@@ -16,7 +16,7 @@ import tempfile
 import time
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
@@ -76,10 +76,22 @@ class ApiCallLimitError(BlueprintError):
     """設定された最大 API 呼出し回数上限に達した際のエラー。"""
 
 
-class ApiCallGuard:
-    """外部モデル API 呼出しのオプトインおよび回数上限ガード。"""
+class ApiCostLimitError(ApiCallLimitError):
+    """設定された推定費用上限に達した際のエラー。"""
 
-    def __init__(self, *, allow_api_call: bool = False, max_calls: int = 0) -> None:
+
+class ApiCallGuard:
+    """外部モデル API 呼出しのオプトイン、回数上限および推定費用上限ガード。"""
+
+    def __init__(
+        self,
+        *,
+        allow_api_call: bool = False,
+        max_calls: int = 0,
+        max_cost_usd: float | None = None,
+        initial_calls: int = 0,
+        initial_cost_usd: float = 0.0,
+    ) -> None:
         if isinstance(allow_api_call, bool) is False:
             raise BlueprintError("allow_api_call は真偽値で指定してください")
         if isinstance(max_calls, bool) or not isinstance(max_calls, int) or max_calls < 0:
@@ -88,9 +100,29 @@ class ApiCallGuard:
             raise BlueprintError(
                 "外部モデル API 呼出しを許可する場合は max_calls に 1 以上を指定してください"
             )
+        if max_cost_usd is not None and (
+            isinstance(max_cost_usd, bool)
+            or not isinstance(max_cost_usd, (int, float))
+            or max_cost_usd <= 0
+        ):
+            raise BlueprintError("max_cost_usd は正の数値で指定してください")
+        if (
+            isinstance(initial_calls, bool)
+            or not isinstance(initial_calls, int)
+            or initial_calls < 0
+        ):
+            raise BlueprintError("initial_calls は 0 以上の整数で指定してください")
+        if (
+            isinstance(initial_cost_usd, bool)
+            or not isinstance(initial_cost_usd, (int, float))
+            or initial_cost_usd < 0
+        ):
+            raise BlueprintError("initial_cost_usd は 0 以上の数値で指定してください")
         self.allow_api_call = allow_api_call
         self.max_calls = max_calls
-        self.call_count = 0
+        self.max_cost_usd = float(max_cost_usd) if max_cost_usd is not None else None
+        self.call_count = initial_calls
+        self.spent_cost_usd = float(initial_cost_usd)
 
     def check_and_consume(self, *, label: str = "external_model_api") -> int:
         """API 呼出し 1 回分の許可を検証し、カウンタを進める。"""
@@ -103,14 +135,31 @@ class ApiCallGuard:
             raise ApiCallLimitError(
                 f"外部モデル API 呼出し上限（{self.max_calls} 回）を超過しました（対象: {label}）。"
             )
+        if self.max_cost_usd is not None and self.spent_cost_usd >= self.max_cost_usd:
+            raise ApiCostLimitError(
+                f"推定費用上限（${self.max_cost_usd:.2f} USD）に到達しました"
+                f"（累計 ${self.spent_cost_usd:.4f} USD、対象: {label}）。"
+            )
         self.call_count += 1
         return self.call_count
+
+    def record_cost(self, cost_usd: float | None) -> float:
+        """実測・推定費用を累計へ加算する。"""
+        if cost_usd is not None and cost_usd > 0:
+            self.spent_cost_usd = round(self.spent_cost_usd + float(cost_usd), 8)
+        return self.spent_cost_usd
 
     @property
     def remaining_calls(self) -> int:
         if not self.allow_api_call:
             return 0
         return max(0, self.max_calls - self.call_count)
+
+    @property
+    def remaining_cost_usd(self) -> float | None:
+        if self.max_cost_usd is None:
+            return None
+        return max(0.0, round(self.max_cost_usd - self.spent_cost_usd, 8))
 
 
 @dataclass(frozen=True, slots=True)
@@ -207,14 +256,18 @@ class EfficiencyMetrics:
 
     input_tokens: int | None = None
     output_tokens: int | None = None
+    thoughts_tokens: int | None = None
     cached_input_tokens: int | None = None
     cache_creation_tokens: int | None = None
+    image_tokens: int | None = None
+    api_calls: int | None = None
     round_trips: int | None = None
     error_fix_round_trips: int | None = None
     elapsed_ms: float | None = None
     actual_model: str | None = None
     actual_effort: str | None = None
     estimated_cost_usd: float | None = None
+    cost_status: Literal["measured", "estimated", "not-collected"] | None = None
     measurement_mode: MeasurementMode = "mock"
 
     @property
@@ -227,15 +280,19 @@ class EfficiencyMetrics:
         return {
             "inputTokens": self.input_tokens,
             "outputTokens": self.output_tokens,
+            "thoughtsTokens": self.thoughts_tokens,
             "totalTokens": self.total_tokens,
             "cachedInputTokens": self.cached_input_tokens,
             "cacheCreationTokens": self.cache_creation_tokens,
+            "imageTokens": self.image_tokens,
+            "apiCalls": self.api_calls,
             "roundTrips": self.round_trips,
             "errorFixRoundTrips": self.error_fix_round_trips,
             "elapsedMs": self.elapsed_ms,
             "actualModel": self.actual_model,
             "actualEffort": self.actual_effort,
             "estimatedCostUsd": self.estimated_cost_usd,
+            "costStatus": self.cost_status,
             "measurementMode": self.measurement_mode,
         }
 
@@ -715,19 +772,7 @@ def evaluate_v1_make_spec(
             elapsed_ms = round((time.monotonic() - start) * 1000.0, 2)
             eff = efficiency or EfficiencyMetrics(elapsed_ms=elapsed_ms, measurement_mode="mock")
             if eff.elapsed_ms is None:
-                eff = EfficiencyMetrics(
-                    input_tokens=eff.input_tokens,
-                    output_tokens=eff.output_tokens,
-                    cached_input_tokens=eff.cached_input_tokens,
-                    cache_creation_tokens=eff.cache_creation_tokens,
-                    round_trips=eff.round_trips,
-                    error_fix_round_trips=eff.error_fix_round_trips,
-                    elapsed_ms=elapsed_ms,
-                    actual_model=eff.actual_model,
-                    actual_effort=eff.actual_effort,
-                    estimated_cost_usd=eff.estimated_cost_usd,
-                    measurement_mode=eff.measurement_mode,
-                )
+                eff = replace(eff, elapsed_ms=elapsed_ms)
             return evaluate_volume(
                 case,
                 "v1_make",
@@ -774,19 +819,7 @@ def evaluate_v1_direct_json(
         elapsed_ms = round((time.monotonic() - start) * 1000.0, 2)
         eff = efficiency or EfficiencyMetrics(elapsed_ms=elapsed_ms, measurement_mode="mock")
         if eff.elapsed_ms is None:
-            eff = EfficiencyMetrics(
-                input_tokens=eff.input_tokens,
-                output_tokens=eff.output_tokens,
-                cached_input_tokens=eff.cached_input_tokens,
-                cache_creation_tokens=eff.cache_creation_tokens,
-                round_trips=eff.round_trips,
-                error_fix_round_trips=eff.error_fix_round_trips,
-                elapsed_ms=elapsed_ms,
-                actual_model=eff.actual_model,
-                actual_effort=eff.actual_effort,
-                estimated_cost_usd=eff.estimated_cost_usd,
-                measurement_mode=eff.measurement_mode,
-            )
+            eff = replace(eff, elapsed_ms=elapsed_ms)
         return evaluate_volume(
             case,
             "v1_direct_json",
@@ -925,19 +958,7 @@ def evaluate_v2_mcp_scene(
             elapsed_ms = round((time.monotonic() - start) * 1000.0, 2)
             eff = efficiency or EfficiencyMetrics(elapsed_ms=elapsed_ms, measurement_mode="mock")
             if eff.elapsed_ms is None:
-                eff = EfficiencyMetrics(
-                    input_tokens=eff.input_tokens,
-                    output_tokens=eff.output_tokens,
-                    cached_input_tokens=eff.cached_input_tokens,
-                    cache_creation_tokens=eff.cache_creation_tokens,
-                    round_trips=eff.round_trips,
-                    error_fix_round_trips=eff.error_fix_round_trips,
-                    elapsed_ms=elapsed_ms,
-                    actual_model=eff.actual_model,
-                    actual_effort=eff.actual_effort,
-                    estimated_cost_usd=eff.estimated_cost_usd,
-                    measurement_mode=eff.measurement_mode,
-                )
+                eff = replace(eff, elapsed_ms=elapsed_ms)
             return evaluate_volume(
                 case,
                 "v2_mcp",
@@ -1303,6 +1324,7 @@ def build_comparison_report(
     parent_model: str | None = None,
     parent_effort: str | None = None,
     notes: str = "",
+    usage_summary: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """JSON 出力向けの構造化比較評価レポートを生成する。"""
     visuals = {
@@ -1317,7 +1339,7 @@ def build_comparison_report(
         allow_mock_efficiency=allow_mock_efficiency,
     )
     generated_at = datetime.now(UTC).replace(microsecond=0).isoformat().replace("+00:00", "Z")
-    return {
+    report: dict[str, Any] = {
         "schemaVersion": 1,
         "recordType": "v2-comparison-report",
         "experimentId": experiment_id,
@@ -1330,6 +1352,9 @@ def build_comparison_report(
         "visualEvaluations": {cid: v.to_dict() for cid, v in visuals.items()},
         "acceptance": acceptance.to_dict(),
     }
+    if usage_summary is not None:
+        report["usageSummary"] = dict(usage_summary)
+    return report
 
 
 def _status_badge(status: str) -> str:
@@ -1353,6 +1378,26 @@ def render_comparison_report_markdown(report: Mapping[str, Any]) -> str:
     ]
     if report.get("notes"):
         lines.append(f"- 備考: {report['notes']}")
+    usage_summary = report.get("usageSummary")
+    if isinstance(usage_summary, Mapping):
+        lines.extend(["", "## 消費実績サマリ", ""])
+        lines.append(f"- 総 API 呼出数: `{usage_summary.get('totalApiCalls', 0)}`")
+        lines.append(f"- 総入力トークン: `{usage_summary.get('totalInputTokens', 0)}`")
+        lines.append(
+            f"- 総出力トークン（思考含む）: `{usage_summary.get('totalOutputTokens', 0)}`"
+            f"（うち思考トークン: `{usage_summary.get('totalThoughtsTokens', 0)}`）"
+        )
+        cached_total = usage_summary.get("totalCachedInputTokens", 0)
+        lines.append(f"- 総キャッシュ入力トークン: `{cached_total}`")
+        lines.append(f"- 総画像トークン: `{usage_summary.get('totalImageTokens', 0)}`")
+        est_cost = usage_summary.get("totalEstimatedCostUsd")
+        cost_str = f"${est_cost:.6f} USD (estimated)" if isinstance(est_cost, (int, float)) else "-"
+        lines.append(f"- 総推定費用: `{cost_str}`")
+        models = usage_summary.get("observedModelVersions")
+        if models:
+            lines.append(f"- 実使用 modelVersion: `{', '.join(models)}`")
+        if usage_summary.get("stopReason"):
+            lines.append(f"- 停止理由: {usage_summary['stopReason']}")
 
     lines.extend(["", "## 成功基準判定（requirements.md §4）", ""])
     lines.append("| 基準 | 判定 | 内容 |")
@@ -1365,9 +1410,11 @@ def render_comparison_report_markdown(report: Mapping[str, Any]) -> str:
     lines.extend(["", "## 課題別・経路別メトリクス", ""])
     lines.append(
         "| 課題 | 経路 | 成功 | 世界観不整合(セル) | 物理違反(G/セル) | 反復ずれ | サイズ不整合 | "
-        "入力/出力トークン | 往復 | 所要(ms) | 計測区分 |"
+        "出力ブロック数 | 入力/出力(思考)トークン | 往復 | 所要(ms) | 推定費用(USD) | 計測区分 |"
     )
-    lines.append("| --- | --- | --- | ---: | ---: | ---: | --- | --- | ---: | ---: | --- |")
+    lines.append(
+        "| --- | --- | --- | ---: | ---: | ---: | --- | ---: | --- | ---: | ---: | ---: | --- |"
+    )
     for res in report["results"]:
         wv = res["worldview"]
         phy = res["physics"]
@@ -1378,14 +1425,20 @@ def render_comparison_report_markdown(report: Mapping[str, Any]) -> str:
         phy_str = f"{phy['violationGroupCount']}/{phy['violationCellCount']}" if phy else "-"
         rep_str = str(rep["driftCount"]) if rep else "-"
         sz_str = ("不整合" if sz["sizeMismatch"] else "OK") if sz else "-"
+        blocks_str = str(sz["nonAirCells"]) if sz else "-"
         in_tok = "-" if eff["inputTokens"] is None else str(eff["inputTokens"])
         out_tok = "-" if eff["outputTokens"] is None else str(eff["outputTokens"])
+        th_tok = eff.get("thoughtsTokens")
+        out_disp = f"{out_tok}({th_tok})" if th_tok is not None else out_tok
         rt_str = "-" if eff["roundTrips"] is None else str(eff["roundTrips"])
         ms_str = "-" if eff["elapsedMs"] is None else f"{eff['elapsedMs']:.1f}"
+        cost_val = eff.get("estimatedCostUsd")
+        cost_str = "-" if cost_val is None else f"{cost_val:.4f}"
         lines.append(
             f"| `{res['caseId']}` | `{res['path']}` | {'OK' if res['succeeded'] else 'NG'} | "
-            f"{wv_str} | {phy_str} | {rep_str} | {sz_str} | "
-            f"{in_tok} / {out_tok} | {rt_str} | {ms_str} | `{eff['measurementMode']}` |"
+            f"{wv_str} | {phy_str} | {rep_str} | {sz_str} | {blocks_str} | "
+            f"{in_tok} / {out_disp} | {rt_str} | {ms_str} | {cost_str} | "
+            f"`{eff['measurementMode']}` |"
         )
 
     lines.extend(["", "## ユーザー目視評価", ""])

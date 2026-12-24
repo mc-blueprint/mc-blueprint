@@ -16,6 +16,7 @@ from mcblueprint.evaluation import (
     ApiCallBlockedError,
     ApiCallGuard,
     ApiCallLimitError,
+    ApiCostLimitError,
     EfficiencyMetrics,
     PathEvaluationResult,
     VisualEvaluation,
@@ -37,6 +38,14 @@ from mcblueprint.evaluation import (
     write_comparison_report_markdown,
 )
 from mcblueprint.evaluation.v2_comparison import main as cli_main
+from mcblueprint.evaluation.vertex_runner import (
+    GEMINI_4_NEON_PRICING,
+    VertexClient,
+    VertexConfig,
+    parse_vertex_usage,
+    run_v2_mcp_case,
+    run_vertex_comparison_experiment,
+)
 from mcblueprint.model.block import BlockState
 from mcblueprint.model.vec import Vec3
 from mcblueprint.volume import BlockVolume
@@ -531,3 +540,292 @@ def test_cli_dry_run_writes_reports_without_api_calls(tmp_path: Path) -> None:
     assert payload["experimentId"] == "cli-dry-run"
     assert payload["acceptance"]["overallStatus"] == "pending"
     assert payload["results"] == []
+
+
+# --- Vertex AI ドライバ単体テスト（実 API 呼出し 0 回） -----------------------
+
+
+def test_parse_vertex_usage_adds_thoughts_to_output_and_estimates_cost() -> None:
+    """thoughtsTokenCount を出力へ合算しつつ内訳を保持し、#285 同一単価で費用算出する。"""
+    payload = {
+        "modelVersion": "gemini-4-neon-001",
+        "usageMetadata": {
+            "promptTokenCount": 176,
+            "candidatesTokenCount": 7468,
+            "thoughtsTokenCount": 40000,
+            "cachedContentTokenCount": 0,
+            "promptTokensDetails": [
+                {"modality": "TEXT", "tokenCount": 176},
+                {"modality": "IMAGE", "tokenCount": 258},
+            ],
+        },
+    }
+    usage = parse_vertex_usage(payload, GEMINI_4_NEON_PRICING)
+    assert usage["modelVersion"] == "gemini-4-neon-001"
+    assert usage["inputTokens"] == 176
+    assert usage["thoughtsTokens"] == 40000
+    assert usage["outputTokens"] == 47468
+    assert usage["imageTokens"] == 258
+    assert usage["estimatedCostUsd"] == 0.712548
+    assert usage["costStatus"] == "estimated"
+
+
+def test_api_call_guard_enforces_cost_limit() -> None:
+    """推定費用上限に達した時点で ApiCostLimitError を送出し後続呼出しを止める。"""
+    guard = ApiCallGuard(allow_api_call=True, max_calls=10, max_cost_usd=1.50)
+    guard.check_and_consume(label="call-1")
+    guard.record_cost(1.50)
+    assert guard.remaining_cost_usd == 0.0
+    with pytest.raises(ApiCostLimitError):
+        guard.check_and_consume(label="call-2")
+
+
+def test_vertex_client_retries_429_and_sanitizes_token() -> None:
+    """HTTP 429 を指数バックオフで再試行し、エラー時にトークンを漏洩しない。"""
+    calls: list[dict[str, str]] = []
+    slept: list[float] = []
+    secret_token = "ya29.fake-secret-token-xyz"
+
+    def _transport(
+        url: str, headers: dict[str, str], body: bytes, timeout: float
+    ) -> tuple[int, bytes]:
+        calls.append(headers)
+        if len(calls) == 1:
+            return 429, f"rate limit for {secret_token}".encode()
+        resp = {
+            "modelVersion": "gemini-4-neon-test",
+            "candidates": [{"content": {"role": "model", "parts": [{"text": "{}"}]}}],
+            "usageMetadata": {
+                "promptTokenCount": 100,
+                "candidatesTokenCount": 50,
+                "thoughtsTokenCount": 20,
+            },
+        }
+        return 200, json.dumps(resp).encode("utf-8")
+
+    guard = ApiCallGuard(allow_api_call=True, max_calls=5, max_cost_usd=5.0)
+    client = VertexClient(
+        VertexConfig(project="vlm-connect", model="gemini-4-neon"),
+        guard,
+        transport=_transport,
+        token_provider=lambda: secret_token,
+        sleep_fn=slept.append,
+    )
+    payload, usage, used = client.generate_content(
+        [{"role": "user", "parts": [{"text": "hello"}]}],
+        label="retry-test",
+    )
+    assert used == 2
+    assert len(slept) == 1
+    assert calls[0]["Authorization"] == f"Bearer {secret_token}"
+    assert calls[0]["x-goog-user-project"] == "vlm-connect"
+    assert usage["outputTokens"] == 70
+    assert payload["modelVersion"] == "gemini-4-neon-test"
+
+    # 400 エラー時にトークンがサニタイズされることも確認
+    def _fail_transport(
+        url: str, headers: dict[str, str], body: bytes, timeout: float
+    ) -> tuple[int, bytes]:
+        return 400, f"bad token {secret_token}".encode()
+
+    fail_client = VertexClient(
+        VertexConfig(project="vlm-connect", model="gemini-4-neon", max_retries=0),
+        guard,
+        transport=_fail_transport,
+        token_provider=lambda: secret_token,
+        sleep_fn=slept.append,
+    )
+    with pytest.raises(BlueprintError) as exc_info:
+        fail_client.generate_content([{"role": "user", "parts": [{"text": "x"}]}], label="fail")
+    assert secret_token not in str(exc_info.value)
+    assert "[REDACTED]" in str(exc_info.value)
+
+
+def test_vertex_v2_mcp_function_calling_loop_and_checkpoint_resume(tmp_path: Path) -> None:
+    """モック Vertex AI Function Calling で実 FastMCP ループとチェックポイント再開を検証。"""
+    case = get_representative_case("japanese_house")
+    fixture = _load_v2_fixture("japanese_house")
+    fixture["minecraftVersion"] = case.minecraft_version
+
+    turn_counter = 0
+
+    def _mock_transport(
+        url: str, headers: dict[str, str], body: bytes, timeout: float
+    ) -> tuple[int, bytes]:
+        nonlocal turn_counter
+        turn_counter += 1
+        req = json.loads(body.decode("utf-8"))
+        # tools あり = v2_mcp Function Calling
+        if "tools" in req:
+            contents = req["contents"]
+            if len(contents) == 1:
+                resp = {
+                    "modelVersion": "gemini-4-neon-mock",
+                    "candidates": [
+                        {
+                            "content": {
+                                "role": "model",
+                                "parts": [
+                                    {
+                                        "functionCall": {
+                                            "name": "search_blocks",
+                                            "args": {
+                                                "version": "26.4.1",
+                                                "text": "spruce",
+                                                "allowFantasy": False,
+                                                "limit": 3,
+                                            },
+                                        }
+                                    }
+                                ],
+                            }
+                        }
+                    ],
+                    "usageMetadata": {
+                        "promptTokenCount": 500,
+                        "candidatesTokenCount": 100,
+                        "thoughtsTokenCount": 50,
+                    },
+                }
+            elif len(contents) == 3:
+                resp = {
+                    "modelVersion": "gemini-4-neon-mock",
+                    "candidates": [
+                        {
+                            "content": {
+                                "role": "model",
+                                "parts": [
+                                    {
+                                        "functionCall": {
+                                            "name": "apply_scene",
+                                            "args": {
+                                                "expectedRevision": 0,
+                                                "minecraftVersion": "26.4.1",
+                                                "physicsPolicy": "vanilla_paste",
+                                                "scene": fixture,
+                                            },
+                                        }
+                                    }
+                                ],
+                            }
+                        }
+                    ],
+                    "usageMetadata": {
+                        "promptTokenCount": 800,
+                        "candidatesTokenCount": 300,
+                        "thoughtsTokenCount": 100,
+                    },
+                }
+            else:
+                last_resp = contents[-1]["parts"][0]["functionResponse"]["response"]
+                resp = {
+                    "modelVersion": "gemini-4-neon-mock",
+                    "candidates": [
+                        {
+                            "content": {
+                                "role": "model",
+                                "parts": [
+                                    {
+                                        "functionCall": {
+                                            "name": "export_schematic",
+                                            "args": {
+                                                "buildId": last_resp["buildId"],
+                                                "outputName": case.case_id,
+                                                "expectedRevision": last_resp["revision"],
+                                                "formats": [".schem", ".scene.json.gz"],
+                                            },
+                                        }
+                                    }
+                                ],
+                            }
+                        }
+                    ],
+                    "usageMetadata": {
+                        "promptTokenCount": 900,
+                        "candidatesTokenCount": 80,
+                        "thoughtsTokenCount": 20,
+                    },
+                }
+            return 200, json.dumps(resp).encode("utf-8")
+
+        # v1_direct_json 向け
+        resp = {
+            "modelVersion": "gemini-4-neon-mock",
+            "candidates": [
+                {
+                    "content": {
+                        "role": "model",
+                        "parts": [
+                            {
+                                "text": json.dumps(
+                                    _minimal_direct_blueprint(
+                                        minecraft_version=case.minecraft_version
+                                    )
+                                )
+                            }
+                        ],
+                    }
+                }
+            ],
+            "usageMetadata": {
+                "promptTokenCount": 400,
+                "candidatesTokenCount": 1500,
+                "thoughtsTokenCount": 50,
+            },
+        }
+        return 200, json.dumps(resp).encode("utf-8")
+
+    # 1. 単体 run_v2_mcp_case 確認
+    guard_single = ApiCallGuard(allow_api_call=True, max_calls=10, max_cost_usd=5.0)
+    client_single = VertexClient(
+        VertexConfig(),
+        guard_single,
+        transport=_mock_transport,
+        token_provider=lambda: "mock-token",
+        sleep_fn=lambda _: None,
+    )
+    res_v2, meta_v2 = run_v2_mcp_case(
+        case, client_single, artifact_dir=tmp_path / "single_v2", max_turns=6
+    )
+    assert res_v2.succeeded is True, res_v2.error
+    assert res_v2.worldview is not None and res_v2.worldview.disallowed_cell_count == 0
+    assert res_v2.physics is not None and res_v2.physics.violation_cell_count == 0
+    assert res_v2.efficiency.round_trips == 3
+    assert res_v2.efficiency.thoughts_tokens == 170
+    assert res_v2.efficiency.output_tokens == 650
+    assert res_v2.efficiency.actual_model == "gemini-4-neon-mock"
+    assert meta_v2["exportedByModel"] is True
+    assert Path(meta_v2["schemPath"]).is_file()
+    assert Path(meta_v2["scenePath"]).is_file()
+
+    # 2. run_vertex_comparison_experiment のチェックポイント保存と再開スキップ確認
+    turn_counter = 0
+    preserved = tmp_path / "preserved"
+    report1, _ = run_vertex_comparison_experiment(
+        experiment_id="cp-test",
+        preserved_dir=preserved,
+        cases=(case,),
+        paths=("v1_direct_json", "v2_mcp"),
+        guard=ApiCallGuard(allow_api_call=True, max_calls=20, max_cost_usd=5.0),
+        transport=_mock_transport,
+        token_provider=lambda: "mock-token",
+        sleep_fn=lambda _: None,
+    )
+    assert turn_counter == 4
+    assert len(report1["results"]) == 2
+    assert report1["acceptance"]["overallStatus"] == "pending"  # 目視は pending
+
+    # 再開時は 0 回しか API を呼ばない
+    turn_counter = 0
+    report2, _ = run_vertex_comparison_experiment(
+        experiment_id="cp-test",
+        preserved_dir=preserved,
+        cases=(case,),
+        paths=("v1_direct_json", "v2_mcp"),
+        guard=ApiCallGuard(allow_api_call=True, max_calls=20, max_cost_usd=5.0),
+        transport=_mock_transport,
+        token_provider=lambda: "mock-token",
+        sleep_fn=lambda _: None,
+    )
+    assert turn_counter == 0
+    assert len(report2["results"]) == 2
