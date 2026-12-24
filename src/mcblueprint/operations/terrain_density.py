@@ -106,6 +106,18 @@ class TerrainDensityOperation(Operation):
                     choices = np.where(solid, 1, 0)
                     choices = np.where(solid & (levels >= tops - 3), soils, choices)
                     choices = np.where(solid & (levels == tops), surfaces, choices)
+                    if self.plan.natural_features and np.any(choices == 4):
+                        # オーバーハングや空洞直上の砂が重力落下違反にならないよう砂岩へ置換する。
+                        below_solid = np.ones_like(solid)
+                        if box.size.y > 1:
+                            below_solid[1:] = solid[:-1]
+                        if box.min.y > field.bounds.min.y:
+                            under_box = AABB(
+                                Vec3(box.min.x, box.min.y - 1, box.min.z),
+                                Vec3(box.max.x, box.min.y - 1, box.max.z),
+                            )
+                            below_solid[0] = self.plan.sample(under_box).density[0] >= 0
+                        choices = np.where((choices == 4) & ~below_solid, 5, choices)
                     choices[sample.support] = 1
                     water = self.plan.water_level
                     if water is not None:

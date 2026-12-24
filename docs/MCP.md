@@ -46,6 +46,7 @@ mcblueprint mcp --transport streamable-http --state-dir .mcblueprint/state --exp
 ## 参照リソース
 
 - `blueprint://catalog/versions`、`blueprint://catalog/policies`、`blueprint://catalog/tags` で対応版、物理ポリシー、世界観タグを確認できる。
+- `blueprint://catalog/scene-ir` で Scene IR v2 のノード種別、必須・任意キー、`terrain_decl.kind` などの列挙値、5 段合成順（`stage`）と Stage 2 水域合成ガイドを確認できる。
 - `blueprint://patterns/styles/japanese` と `blueprint://patterns/idioms/japanese` の末尾は medieval、modern にも変更できる。
   イディオムは window などの部位名でも参照できる。
 - イディオムの出典は [mc-blueprint-patterns の idioms](https://github.com/mc-blueprint/mc-blueprint-patterns/tree/fc5b6743238e3457fb25fc9a041ce51a4242cac2/idioms)。

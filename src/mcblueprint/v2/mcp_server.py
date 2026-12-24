@@ -370,7 +370,10 @@ def create_mcp_server(
         palette: dict | None = None,
         seed: int | None = None,
     ) -> CallToolResult:
-        """新規は期待版0。Scene IR 全体か nodes を渡す。patchOps は op,nodeId,node で指定。"""
+        """新規は期待版0。Scene IR 全体か nodes を渡す（仕様: blueprint://catalog/scene-ir）。
+
+        patchOps は op,nodeId,node で指定。
+        """
         bid = uuid.uuid4().hex if buildId is None else buildId
         old = store.load(bid, expectedRevision)
         if mode == "patch":
@@ -534,6 +537,173 @@ def create_mcp_server(
         return {
             "tags": sorted({tag for b in records for tag in b.context_tags}),
             "fantasy": sorted(block_index.FANTASY_TAGS),
+        }
+
+    @server.resource("blueprint://catalog/scene-ir")
+    def scene_ir_catalog() -> dict:
+        """Scene IR v2 のノード種別・列挙値・5段合成順・水域合成ガイドを返す。"""
+        return {
+            "formatVersion": 2,
+            "topLevelKeys": [
+                "formatVersion",
+                "minecraftVersion",
+                "seed",
+                "size",
+                "palette",
+                "nodes",
+            ],
+            "commonNodeKeys": [
+                "type",
+                "nodeId",
+                "label",
+                "stage",
+                "role",
+                "reserved",
+                "owner",
+                "onConflict",
+                "lockState",
+            ],
+            "stages": [
+                {
+                    "stage": 1,
+                    "name": "terrain_base",
+                    "description": "地形基盤（terrain_decl の既定）",
+                },
+                {
+                    "stage": 2,
+                    "name": "grading_water",
+                    "description": (
+                        "造成・堀・滝・池などの水域合成"
+                        "（carve で地形を掘り、fill で minecraft:water を充填）"
+                    ),
+                },
+                {
+                    "stage": 3,
+                    "name": "structure",
+                    "description": "建築構造（一般ノードの既定）",
+                },
+                {
+                    "stage": 4,
+                    "name": "detail_opening",
+                    "description": "装飾・開口（同一 owner による carve 等）",
+                },
+                {
+                    "stage": 5,
+                    "name": "surface_layer",
+                    "description": "条件付き表層・積雪・植生（surface_layer の既定）",
+                },
+            ],
+            "stage2WaterGuide": (
+                "terrain_decl の waterLevel は地形全体の基準水面を張る。"
+                "滝・池・堀などの局所水域は stage='grading_water'（2）で carve/fill を配置すると、"
+                "Stage 1 地形の上に反映され、Stage 5 surface_layer の上空・水面判定と整合する。"
+            ),
+            "nodeTypes": {
+                "set": {"required": ["position", "block|palette"], "optional": ["state"]},
+                "fill": {"required": ["from", "to", "block|palette"], "optional": ["state"]},
+                "replace": {
+                    "required": ["from", "to", "match", "block|palette"],
+                    "optional": ["state"],
+                },
+                "carve": {"required": ["from", "to"], "optional": ["match"]},
+                "group": {
+                    "required": ["children"],
+                    "optional": ["origin", "rotation", "mirror", "mirrorAt", "pivot", "palette"],
+                },
+                "radial_place": {
+                    "required": ["center", "radius", "count", "children"],
+                    "optional": ["startAngleDeg", "facingMode", "deduplicate"],
+                    "enums": {"facingMode": ["outward", "inward", "none"]},
+                },
+                "span_layout": {
+                    "required": ["totalLength", "bayWidth", "bay"],
+                    "optional": [
+                        "origin",
+                        "axis",
+                        "rotation",
+                        "mirror",
+                        "mirrorAt",
+                        "cornerStartWidth",
+                        "cornerEndWidth",
+                        "cornerStart",
+                        "cornerEnd",
+                        "separatorWidth",
+                        "separatorPost",
+                        "remainderPolicy",
+                        "evenCenterPolicy",
+                        "slotOverrides",
+                    ],
+                    "enums": {
+                        "axis": ["x", "y", "z"],
+                        "remainderPolicy": ["reject", "pad_corners", "distribute_end_bays"],
+                        "evenCenterPolicy": ["reject", "pair_center", "bias_low"],
+                    },
+                },
+                "tapered_roof": {
+                    "required": ["footprint", "style", "materials"],
+                    "optional": [
+                        "origin",
+                        "width",
+                        "depth",
+                        "radius",
+                        "overhang",
+                        "slope",
+                        "height",
+                        "curve",
+                        "ridgeAxis",
+                        "profile",
+                        "rotation",
+                        "mirror",
+                        "mirrorAt",
+                        "pivot",
+                    ],
+                    "enums": {
+                        "footprint": ["rect", "circle"],
+                        "style": ["gable", "hip", "pyramid", "cone"],
+                        "ridgeAxis": ["x", "z"],
+                    },
+                },
+                "terrain_decl": {
+                    "required": ["from", "to"],
+                    "optional": [
+                        "kind",
+                        "seed",
+                        "amplitude",
+                        "roughness",
+                        "erosion",
+                        "caves",
+                        "waterLevel",
+                        "vegetation",
+                        "noise",
+                        "overhangs",
+                        "arches",
+                        "mainCave",
+                        "entrances",
+                        "clearance",
+                    ],
+                    "enums": {
+                        "kind": ["flat", "hill", "mountain", "plateau", "valley", "island"],
+                    },
+                },
+                "surface_layer": {
+                    "required": ["from", "to", "block|palette"],
+                    "optional": [
+                        "state",
+                        "placement",
+                        "minY",
+                        "maxY",
+                        "minSlope",
+                        "maxSlope",
+                        "requireSkyVisible",
+                        "onBlocks",
+                        "excludeBlocks",
+                        "density",
+                        "seed",
+                        "skipReserved",
+                    ],
+                    "enums": {"placement": ["above", "replace"]},
+                },
+            },
         }
 
     @server.resource("blueprint://patterns/styles/{style}")

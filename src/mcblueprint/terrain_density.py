@@ -29,6 +29,30 @@ class CaveNode:
 
 
 @dataclass(frozen=True)
+class CaveTunnel:
+    """主空洞から山腹斜面へ貫通する減算トンネルの線分定義。"""
+
+    start: tuple[float, float, float]
+    end: tuple[float, float, float]
+    radius_w: float
+    radius_h: float
+
+
+@dataclass(frozen=True)
+class NaturalArch:
+    """放物線背骨曲線とテーパー楕円断面による自然石アーチ定義。"""
+
+    start: tuple[float, float, float]
+    end: tuple[float, float, float]
+    bow: tuple[float, float]
+    rise: float
+    base_radius_w: float
+    base_radius_h: float
+    taper_ratio: float
+    bbox: AABB
+
+
+@dataclass(frozen=True)
 class DensityTile:
     """領域内だけの(y,z,x)配列。cavityは主空洞、openingはアーチの必須開口。"""
 
@@ -61,6 +85,9 @@ class TerrainDensity:
     edges: tuple[tuple[str, str], ...]
     arch: AABB | None
     chambers: tuple[CaveNode, ...]
+    natural_features: bool = False
+    natural_arch: NaturalArch | None = None
+    cave_tunnels: tuple[CaveTunnel, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         data = {"formatVersion": 2, "field": self.field.to_dict(),
@@ -128,13 +155,124 @@ class TerrainDensity:
             density += displacement * band * 0.12 * field.settings["amplitude"]
         cavity = np.zeros(x.shape, dtype=bool)
         support = np.zeros(x.shape, dtype=bool)
+        opening = np.zeros(x.shape, dtype=bool)
+        amount = field.settings["caves"]
+
+        if self.natural_features:
+            if self.nodes or self.cave_tunnels:
+                cave_noise = sample_noise(
+                    coords,
+                    derive_seed(field.seed, "site.natural_cave", field.kind),
+                    wavelength=12.0,
+                    octaves=3,
+                    persistence=0.5,
+                ).reshape(x.shape)
+                above_floor = y > field.bounds.min.y + 1
+                for node in self.nodes:
+                    c, r = node.center, node.radius
+                    d_main = np.sqrt(
+                        ((x - c.x) / max(1.0, float(r.x))) ** 2
+                        + ((y - c.y) / max(1.0, float(r.y))) ** 2
+                        + ((z - c.z) / max(1.0, float(r.z))) ** 2
+                    )
+                    cavity |= above_floor & ((d_main + 0.24 * cave_noise) <= 1.0)
+                for tun in self.cave_tunnels:
+                    sx, sy, sz = tun.start
+                    ex, ey, ez = tun.end
+                    dx, dy, dz = ex - sx, ey - sy, ez - sz
+                    len2 = max(1e-6, dx * dx + dy * dy + dz * dz)
+                    t = np.clip(((x - sx) * dx + (y - sy) * dy + (z - sz) * dz) / len2, 0.0, 1.0)
+                    px, py, pz = sx + dx * t, sy + dy * t, sz + dz * t
+                    d_tun = np.sqrt(
+                        ((x - px) ** 2 + (z - pz) ** 2) / (tun.radius_w ** 2)
+                        + ((y - py) / tun.radius_h) ** 2
+                    )
+                    cavity |= above_floor & ((d_tun + 0.22 * cave_noise) <= 1.0)
+
+            if amount:
+                branches = sample_noise(coords, derive_seed(field.seed, "site.caves", field.kind),
+                                        **options).reshape(x.shape)
+                cut = ((abs(branches) < amount * 0.14) & (y < height - 3)
+                       & (y > field.bounds.min.y + 2))
+                density[cut] = -1
+
+            if self.natural_arch is not None:
+                arch = self.natural_arch
+                a, b = arch.bbox.min, arch.bbox.max
+                if not (region.max.x < a.x or region.min.x > b.x
+                        or region.max.y < a.y or region.min.y > b.y
+                        or region.max.z < a.z or region.min.z > b.z):
+                    inside_bbox = (
+                        (x >= a.x) & (x <= b.x)
+                        & (y >= a.y) & (y <= b.y)
+                        & (z >= a.z) & (z <= b.z)
+                    )
+                    arch_noise = sample_noise(
+                        coords,
+                        derive_seed(field.seed, "site.natural_arch", field.kind),
+                        wavelength=11.0,
+                        octaves=3,
+                        persistence=0.5,
+                    ).reshape(x.shape)
+                    sx, sy, sz = arch.start
+                    ex, ey, ez = arch.end
+                    dx, dz = ex - sx, ez - sz
+                    span_len = math.hypot(dx, dz)
+                    len2 = max(1e-6, dx * dx + dz * dz)
+                    t_raw = ((x - sx) * dx + (z - sz) * dz) / len2
+                    t = np.clip(t_raw, 0.0, 1.0)
+                    parab = 4.0 * t * (1.0 - t)
+                    cx_t = sx + dx * t + arch.bow[0] * parab
+                    cz_t = sz + dz * t + arch.bow[1] * parab
+                    cy_t = sy + (ey - sy) * t + arch.rise * parab
+                    taper = 1.0 - (1.0 - arch.taper_ratio) * parab
+                    rw = arch.base_radius_w * taper
+                    rh = arch.base_radius_h * taper
+                    horiz_dist = np.sqrt((x - cx_t) ** 2 + (z - cz_t) ** 2)
+                    end_pad = (
+                        np.maximum(0.0, np.maximum(-t_raw, t_raw - 1.0))
+                        * span_len / max(1.0, arch.base_radius_w)
+                    )
+                    d_arch = np.sqrt(
+                        (horiz_dist / rw) ** 2
+                        + ((y - cy_t) / rh) ** 2
+                        + end_pad * end_pad
+                    )
+                    arch_body = inside_bbox & ((d_arch + 0.24 * arch_noise) <= 1.0)
+                    # 両端の根元は地中へ接地脚を下ろし、浮きを防ぐ。
+                    near_ends = (t_raw >= -0.06) & (t_raw <= 1.06) & ((t <= 0.18) | (t >= 0.82))
+                    pier_width = (horiz_dist / (rw * 1.05) + 0.20 * arch_noise) <= 1.0
+                    arch_piers = inside_bbox & near_ends & pier_width & (y <= cy_t) & (
+                        y >= np.minimum(sy, ey) - 3.0
+                    )
+                    arch_solid = (arch_body | arch_piers) & ~cavity
+                    # アーチ曲線下の空間を減算して貫通開口を保証する。
+                    under_span = (t >= 0.18) & (t <= 0.82)
+                    opening = (
+                        inside_bbox
+                        & under_span
+                        & (horiz_dist <= rw * 1.15)
+                        & (y < cy_t - rh * 0.70)
+                        & (y > max(float(field.bounds.min.y), min(sy, ey) - 2.0))
+                        & ~arch_solid
+                        & ~cavity
+                    )
+                    arch_support = arch_solid & ~opening
+                    support |= arch_support
+                    density[opening] = -1
+                    density[arch_support] = np.maximum(density[arch_support], 1)
+
+            density[cavity] = -1
+            support &= ~cavity
+            density[y == field.bounds.min.y] = 1
+            return DensityTile(density, cavity, support, opening)
+
         for node in self.nodes:
             # 主空洞の壁・床・天井も形状として確保する。
             shell = _ellipsoid(x, y, z, node, 2)
             density[shell] = np.maximum(density[shell], 1)
             support |= shell
             cavity |= _ellipsoid(x, y, z, node)
-        amount = field.settings["caves"]
         if amount:
             branches = sample_noise(coords, derive_seed(field.seed, "site.caves", field.kind),
                                     **options).reshape(x.shape)
@@ -143,7 +281,6 @@ class TerrainDensity:
             density[cut] = -1
         support &= ~cavity
         density[support] = np.maximum(density[support], 1)
-        opening = np.zeros(x.shape, dtype=bool)
         if self.arch is not None:
             a, b = self.arch.min, self.arch.max
             inside = ((x >= a.x) & (x <= b.x) & (z >= a.z) & (z <= b.z)
@@ -163,9 +300,228 @@ class TerrainDensity:
         return DensityTile(density, cavity, support, opening)
 
 
+def _plan_natural_cave(
+    field: TerrainField, entrances: int
+) -> tuple[list[CaveNode], list[tuple[str, str]], list[CaveTunnel]]:
+    """山体高標高部直下の主空洞と、低地側山腹斜面へ貫通する減算トンネルを計画する。"""
+    bounds = field.bounds
+    heights = field.heights
+    depth, width = heights.shape
+    mx = min(7, max(2, width // 5))
+    mz = min(7, max(2, depth // 5))
+    inner = heights[mz:depth - mz, mx:width - mx]
+    iz_rel, ix_rel = np.unravel_index(int(np.argmax(inner)), inner.shape)
+    ix_peak, iz_peak = int(ix_rel) + mx, int(iz_rel) + mz
+    cx, cz = bounds.min.x + ix_peak, bounds.min.z + iz_peak
+
+    # 山頂周辺の平均標高から、天井岩盤を確実に残せる主空洞高さを決定する。
+    z0, z1 = max(0, iz_peak - 3), min(depth, iz_peak + 4)
+    x0, x1 = max(0, ix_peak - 3), min(width, ix_peak + 4)
+    local_h = float(np.mean(heights[z0:z1, x0:x1]))
+
+    rx = max(3, min(5, width // 10))
+    rz = max(3, min(5, depth // 10))
+    ry = max(2, min(4, int((local_h - bounds.min.y) // 5)))
+
+    explicit_water = field.settings["water_level"] is not None
+    water_floor = (field.water_level + 1) if explicit_water else (bounds.min.y + 3)
+    cy_min = max(bounds.min.y + ry + 2, min(water_floor, int(local_h) - ry - 2))
+    cy_max = max(cy_min, int(local_h) - ry - 4)
+    cy = (cy_min + cy_max) // 2
+
+    main_node = CaveNode("cave#0", Vec3(cx, cy, cz), Vec3(rx, ry, rz))
+    nodes: list[CaveNode] = [main_node]
+    edges: list[tuple[str, str]] = []
+    tunnels: list[CaveTunnel] = []
+
+    # 16方位へ探索し、山腹斜面に自然に抜ける貫通点を候補化する。
+    candidates: list[tuple[float, float, float, float, float]] = []
+    max_dist = min(width, depth) * 0.52
+    for idx in range(16):
+        angle = idx * (math.tau / 16.0)
+        ux, uz = math.cos(angle), math.sin(angle)
+        hit_dist: float | None = None
+        hit_h: float = float(cy)
+        for step in range(max(rx, rz) + 2, int(max_dist) + 1):
+            tx = cx + ux * step
+            tz = cz + uz * step
+            ix, iz = int(round(tx)) - bounds.min.x, int(round(tz)) - bounds.min.z
+            if not (2 <= ix < width - 2 and 2 <= iz < depth - 2):
+                break
+            h_here = float(heights[iz, ix])
+            if h_here <= cy + 1.0:
+                hit_dist = float(step)
+                hit_h = h_here
+                break
+        if hit_dist is None:
+            continue
+        # 水没しない山腹斜面で、主空洞から適度な距離にある出口を高スコアとする。
+        water_penalty = 0.0 if (not explicit_water or hit_h >= field.water_level - 0.5) else 25.0
+        ideal_dist = min(width, depth) * 0.28
+        score = abs(hit_dist - ideal_dist) + water_penalty
+        ex = max(bounds.min.x + 2.0, min(bounds.max.x - 2.0, cx + ux * (hit_dist + 2.5)))
+        ez = max(bounds.min.z + 2.0, min(bounds.max.z - 2.0, cz + uz * (hit_dist + 2.5)))
+        ey = float(max(bounds.min.y + 3, min(bounds.max.y - 3, round(max(cy, hit_h)))))
+        candidates.append((score, angle, ex, ey, ez))
+
+    candidates.sort(key=lambda item: item[0])
+    chosen_angles: list[float] = []
+    rw = max(2.0, min(3.0, rx * 0.65))
+    rh = max(2.2, min(3.2, ry * 0.85))
+    for _, angle, ex, ey, ez in candidates:
+        if len(tunnels) >= entrances:
+            break
+        if any(abs(math.atan2(math.sin(angle - a), math.cos(angle - a))) < math.radians(65)
+               for a in chosen_angles):
+            continue
+        chosen_angles.append(angle)
+        tunnels.append(CaveTunnel((float(cx), float(cy), float(cz)), (ex, ey, ez), rw, rh))
+
+    # 候補が不足した場合でも、bounds端へ突き抜けない短い斜坑で補完する。
+    fallback_idx = 0
+    while len(tunnels) < entrances:
+        angle = fallback_idx * (math.tau / max(1, entrances)) + 0.4
+        fallback_idx += 1
+        dist = max(4.0, min(width, depth) * 0.24)
+        ex = max(bounds.min.x + 2.0, min(bounds.max.x - 2.0, cx + math.cos(angle) * dist))
+        ez = max(bounds.min.z + 2.0, min(bounds.max.z - 2.0, cz + math.sin(angle) * dist))
+        ix, iz = int(round(ex)) - bounds.min.x, int(round(ez)) - bounds.min.z
+        ey = float(min(bounds.max.y - 2, max(cy, int(heights[iz, ix]))))
+        tunnels.append(CaveTunnel((float(cx), float(cy), float(cz)), (ex, ey, ez), rw, rh))
+
+    return nodes, edges, tunnels
+
+
+def _point_near_cave(
+    x: float,
+    z: float,
+    nodes: list[CaveNode],
+    tunnels: list[CaveTunnel],
+    min_clearance: float,
+) -> bool:
+    for node in nodes:
+        limit = max(node.radius.x, node.radius.z) + min_clearance
+        if math.hypot(x - node.center.x, z - node.center.z) < limit:
+            return True
+    for tun in tunnels:
+        sx, _, sz = tun.start
+        ex, _, ez = tun.end
+        dx, dz = ex - sx, ez - sz
+        len2 = max(1e-6, dx * dx + dz * dz)
+        t = max(0.0, min(1.0, ((x - sx) * dx + (z - sz) * dz) / len2))
+        px, pz = sx + dx * t, sz + dz * t
+        if math.hypot(x - px, z - pz) < tun.radius_w + min_clearance:
+            return True
+    return False
+
+
+def _plan_natural_arch(
+    field: TerrainField,
+    nodes: list[CaveNode],
+    tunnels: list[CaveTunnel],
+) -> NaturalArch:
+    """山腹／支尾根に接続する放物線＋テーパー楕円断面の自然石アーチを計画する。"""
+    bounds = field.bounds
+    heights = field.heights
+    depth, width = heights.shape
+    min_dim = min(width, depth)
+    span = max(10.0, min(18.0, min_dim * 0.34))
+    margin = max(4, min(6, min_dim // 8))
+    water_y = float(field.water_level)
+
+    # 山腹・谷・湖岸を跨ぐ最良のスパンを探索する。
+    cx_center = (bounds.min.x + bounds.max.x) * 0.5
+    cz_center = (bounds.min.z + bounds.max.z) * 0.5
+    iz_peak, ix_peak = np.unravel_index(int(np.argmax(heights)), heights.shape)
+    peak_x, peak_z = float(bounds.min.x + ix_peak), float(bounds.min.z + iz_peak)
+
+    best_score = -1e9
+    best_pair: tuple[tuple[float, float, float], tuple[float, float, float], float] | None = None
+
+    ring_r = min_dim * 0.27
+    for idx in range(16):
+        theta = idx * (math.tau / 16.0)
+        mx = cx_center + ring_r * math.cos(theta)
+        mz = cz_center + ring_r * math.sin(theta)
+        for tangent_offset in (0.0, math.pi * 0.25, -math.pi * 0.25):
+            ang = theta + math.pi * 0.5 + tangent_offset
+            ux, uz = math.cos(ang), math.sin(ang)
+            x0, z0 = mx - ux * span * 0.5, mz - uz * span * 0.5
+            x1, z1 = mx + ux * span * 0.5, mz + uz * span * 0.5
+            if not (bounds.min.x + margin <= x0 <= bounds.max.x - margin
+                    and bounds.min.z + margin <= z0 <= bounds.max.z - margin
+                    and bounds.min.x + margin <= x1 <= bounds.max.x - margin
+                    and bounds.min.z + margin <= z1 <= bounds.max.z - margin):
+                continue
+            if (_point_near_cave(mx, mz, nodes, tunnels, 4.5)
+                    or _point_near_cave(x0, z0, nodes, tunnels, 3.0)
+                    or _point_near_cave(x1, z1, nodes, tunnels, 3.0)):
+                continue
+            h0 = float(heights[int(round(z0)) - bounds.min.z, int(round(x0)) - bounds.min.x])
+            h1 = float(heights[int(round(z1)) - bounds.min.z, int(round(x1)) - bounds.min.x])
+            hm = float(heights[int(round(mz)) - bounds.min.z, int(round(mx)) - bounds.min.x])
+            # 片端以上が陸地で、中央が低地・谷・湖の入江になっている開放的な場所を好む。
+            land_bonus = (2.0 if h0 >= water_y else -1.5) + (2.0 if h1 >= water_y else -1.5)
+            valley_bonus = max(0.0, 0.5 * (h0 + h1) - hm) * 1.8
+            low_mid_bonus = 3.0 if hm <= water_y + 2.0 else 0.0
+            level_penalty = abs(h0 - h1) * 0.5
+            peak_dist = math.hypot(mx - peak_x, mz - peak_z)
+            peak_bonus = -abs(peak_dist - min_dim * 0.34) * 0.3
+            score = land_bonus + valley_bonus + low_mid_bonus + peak_bonus - level_penalty
+            if score > best_score:
+                best_score = score
+                best_pair = ((x0, h0, z0), (x1, h1, z1), ang)
+
+    if best_pair is None:
+        # 狭い地形でも確実に収まるフォールバック配置
+        x0 = float(bounds.min.x + margin)
+        x1 = float(bounds.max.x - margin)
+        mz = float(bounds.min.z + margin + 1)
+        h0 = float(heights[int(round(mz)) - bounds.min.z, int(round(x0)) - bounds.min.x])
+        h1 = float(heights[int(round(mz)) - bounds.min.z, int(round(x1)) - bounds.min.x])
+        best_pair = ((x0, h0, mz), (x1, h1, mz), 0.0)
+
+    (x0, h0, z0), (x1, h1, z1), ang = best_pair
+    y0 = float(max(bounds.min.y + 2.0, min(bounds.max.y - 8.0, h0 - 0.5)))
+    y1 = float(max(bounds.min.y + 2.0, min(bounds.max.y - 8.0, h1 - 0.5)))
+    actual_span = math.hypot(x1 - x0, z1 - z0)
+    max_rise = max(4.5, float(bounds.max.y - 3) - max(y0, y1))
+    rise = min(max_rise, max(5.0, min(9.5, actual_span * 0.44)))
+
+    # 水平方向へわずかに湾曲させ、人工的な直線感を消す。
+    bow_amp = actual_span * 0.08
+    bx, bz = -math.sin(ang) * bow_amp, math.cos(ang) * bow_amp
+
+    base_rw = max(2.2, min(2.9, actual_span * 0.17))
+    base_rh = max(2.0, min(2.6, actual_span * 0.15))
+    taper_ratio = 0.54
+
+    pad_xz = int(math.ceil(base_rw + abs(bow_amp) + 2.0))
+    pad_y = int(math.ceil(base_rh + 2.0))
+    min_x = max(bounds.min.x, int(math.floor(min(x0, x1))) - pad_xz)
+    max_x = min(bounds.max.x, int(math.ceil(max(x0, x1))) + pad_xz)
+    min_z = max(bounds.min.z, int(math.floor(min(z0, z1))) - pad_xz)
+    max_z = min(bounds.max.z, int(math.ceil(max(z0, z1))) + pad_xz)
+    min_y = max(bounds.min.y, int(math.floor(min(y0, y1))) - 3)
+    max_y = min(bounds.max.y, int(math.ceil(max(y0, y1) + rise)) + pad_y)
+    bbox = AABB(Vec3(min_x, min_y, min_z), Vec3(max_x, max_y, max_z))
+
+    return NaturalArch(
+        start=(x0, y0, z0),
+        end=(x1, y1, z1),
+        bow=(bx, bz),
+        rise=rise,
+        base_radius_w=base_rw,
+        base_radius_h=base_rh,
+        taper_ratio=taper_ratio,
+        bbox=bbox,
+    )
+
+
 def plan_density(field: TerrainField, *, overhangs: bool = True, arches: bool = False,
                  main_cave: bool = False, entrances: int = 1,
-                 chambers: tuple[CaveNode, ...] = ()) -> TerrainDensity:
+                 chambers: tuple[CaveNode, ...] = (),
+                 natural_features: bool = False) -> TerrainDensity:
     """必須空洞・アーチを計画する。収まらない寸法や入口数はエラー。
 
     主空洞は中央の楕円体と入口までの楕円体列で保証し、caves=0でも維持する。
@@ -185,6 +541,23 @@ def plan_density(field: TerrainField, *, overhangs: bool = True, arches: bool = 
     band = field.band_top - bounds.min.y
     if (main_cave or arches) and (min(bounds.size.x, bounds.size.z) < 15 or band < 16):
         raise BlueprintError("必須空洞・アーチにはXZ各15以上・地形帯16以上が必要です")
+    if natural_features and not chambers:
+        nodes, edges, tunnels = _plan_natural_cave(field, entrances) if main_cave else ([], [], [])
+        nat_arch = _plan_natural_arch(field, nodes, tunnels) if arches else None
+        return TerrainDensity(
+            field,
+            overhangs,
+            arches,
+            main_cave,
+            entrances,
+            tuple(nodes),
+            tuple(edges),
+            nat_arch.bbox if nat_arch is not None else None,
+            chambers,
+            natural_features=True,
+            natural_arch=nat_arch,
+            cave_tunnels=tuple(tunnels),
+        )
     nodes, edges = [], []
     cx, cz = (bounds.min.x + bounds.max.x) // 2, (bounds.min.z + bounds.max.z) // 2
     if main_cave:

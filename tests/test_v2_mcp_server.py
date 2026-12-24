@@ -116,6 +116,20 @@ async def exercise(tmp, remote, render):
             "survival_strict",
         }
         assert "NETHER" in (await resource("catalog/tags"))["tags"]
+        scene_ir = await resource("catalog/scene-ir")
+        assert scene_ir["formatVersion"] == 2
+        assert set(scene_ir["nodeTypes"]["terrain_decl"]["enums"]["kind"]) == {
+            "flat",
+            "hill",
+            "mountain",
+            "plateau",
+            "valley",
+            "island",
+        }
+        assert [s["stage"] for s in scene_ir["stages"]] == [1, 2, 3, 4, 5]
+        assert "stage2WaterGuide" in scene_ir
+        apply_tool = next(t for t in tools if t.name == "apply_scene")
+        assert "blueprint://catalog/scene-ir" in (apply_tool.description or "")
         for style in ("japanese", "medieval", "modern"):
             assert (await resource("patterns/idioms/" + style))["idioms"][0]["min_bay_width"] > 0
             assert (await resource("patterns/styles/" + style))["grid"]
