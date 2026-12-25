@@ -1,5 +1,7 @@
 # mc-blueprint
 
+今後の大幅なアーキテクチャ変更は [world-forge](https://github.com/rs0325/world-forge) に移行しました。
+
 Codex や Claude Code などの AI コーディングエージェントに Minecraft の建築を設計させ、WorldEdit / Litematica で読み込める `.schem` を生成するツールキットです。
 
 AI に NBT や Schematic 形式を直接書かせるのではなく、人間も編集できる中間形式 **Blueprint JSON** を定義し、検証と変換はツール側が担当します。
@@ -41,7 +43,7 @@ mcblueprint build      …… Operation を実行して .schem / .litematic を�
 Java Edition の以下のバージョンのブロックデータを同梱しています（`mcblueprint versions` で一覧表示）。
 
 - `1.21.11`
-- `26.1.2`, `26.2`, `26.3`（2026 年からの年ベース採番）
+- `26.1.2`, `26.2`, `26.3`, `26.4.1`（2026 年からの年ベース採番）
 
 Blueprint の `minecraftVersion` にはこのいずれかを書きます。別のバージョンで検証・出力したいときは `--minecraft-version 26.3` のように上書きできます。バージョン間の差分と追加手順は [docs/VERSIONS.md](docs/VERSIONS.md) を参照してください。
 
@@ -196,10 +198,7 @@ schema/       Blueprint JSON Schema（エディタ補完用）
 
 ## 今後の予定
 
-- `arch` / `room` / `bridge` などの高レベル建築 Operation の追加
-- 複数 Minecraft バージョンのブロックデータ同梱
-
-進捗は [Issues](https://github.com/mc-blueprint/mc-blueprint/issues) を参照してください。
+今後の大幅なアーキテクチャ変更は [world-forge](https://github.com/rs0325/world-forge) で進めます。
 
 ## ライセンス
 

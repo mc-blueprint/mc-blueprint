@@ -106,6 +106,18 @@ class TerrainDensityOperation(Operation):
                     choices = np.where(solid, 1, 0)
                     choices = np.where(solid & (levels >= tops - 3), soils, choices)
                     choices = np.where(solid & (levels == tops), surfaces, choices)
+                    if self.plan.natural_features and np.any(choices == 4):
+                        # オーバーハングや空洞直上の砂が重力落下違反にならないよう砂岩へ置換する。
+                        below_solid = np.ones_like(solid)
+                        if box.size.y > 1:
+                            below_solid[1:] = solid[:-1]
+                        if box.min.y > field.bounds.min.y:
+                            under_box = AABB(
+                                Vec3(box.min.x, box.min.y - 1, box.min.z),
+                                Vec3(box.max.x, box.min.y - 1, box.max.z),
+                            )
+                            below_solid[0] = self.plan.sample(under_box).density[0] >= 0
+                        choices = np.where((choices == 4) & ~below_solid, 5, choices)
                     choices[sample.support] = 1
                     water = self.plan.water_level
                     if water is not None:
@@ -121,7 +133,7 @@ class TerrainDensityOperation(Operation):
 
     def _vegetation(self, ctx: ExecutionContext, tile: AABB) -> None:
         field = self.plan.field
-        if not field.settings["vegetation"] or self.plan.main_cave:
+        if not field.settings["vegetation"]:
             return
         bounds = field.bounds
         expanded = AABB(Vec3(max(bounds.min.x, tile.min.x - 2), bounds.min.y,
@@ -138,7 +150,7 @@ class TerrainDensityOperation(Operation):
                 if tops[z - expanded.min.z, x - expanded.min.x] != column.top:
                     continue
                 base = Vec3(x, column.top, z)
-                if (self.plan.arch is not None
+                if ((self.plan.arch is not None or self.plan.main_cave)
                         and self.plan.sample(AABB(base, base)).support.item()):
                     continue
                 if column.vegetation == "grass":
@@ -166,6 +178,6 @@ class TerrainDensityOperation(Operation):
                             choices = np.zeros(sample.density.shape, dtype=np.uint8)
                             self._write(ctx, part, (BlockState.parse(name),), choices,
                                         "terrain.vegetation",
-                                        (sample.density < 0) & ~sample.opening)
+                                        (sample.density < 0) & ~sample.opening & ~sample.cavity)
                 finally:
                     ctx.attributes = previous

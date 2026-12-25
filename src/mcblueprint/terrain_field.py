@@ -155,6 +155,7 @@ class TerrainField:
     heights: np.ndarray
     coarse_delta: np.ndarray
     water_level: int
+    organic: bool = False
 
     def sample(self, region: AABB) -> np.ndarray:
         if (region.min.x < self.bounds.min.x or region.max.x > self.bounds.max.x
@@ -208,10 +209,24 @@ class TerrainField:
             (ix, max(0, iz - 1)), (ix, min(self.heights.shape[0] - 1, iz + 1)),
         ))
         water = self.water_level if top < self.water_level else None
-        surface = ("sand" if near_water or water is not None else "stone" if slope >= 2 else
-                   "snow_block" if top >= self.bounds.min.y +
-                   0.8 * (self.band_top - self.bounds.min.y) else "grass_block")
-        soil = "sandstone" if surface == "sand" else "dirt"
+        if self.organic:
+            band_span = max(1, self.band_top - self.bounds.min.y)
+            elev = (top - self.bounds.min.y) / band_span
+            if near_water or water is not None:
+                surface, soil = "sand", "sandstone"
+            elif slope >= 2:
+                surface, soil = "stone", "stone"
+            elif elev >= 0.72:
+                surface, soil = "snow_block", "snow_block"
+            elif elev >= 0.56:
+                surface, soil = "stone", "stone"
+            else:
+                surface, soil = "grass_block", "dirt"
+        else:
+            surface = ("sand" if near_water or water is not None else "stone" if slope >= 2 else
+                       "snow_block" if top >= self.bounds.min.y +
+                       0.8 * (self.band_top - self.bounds.min.y) else "grass_block")
+            soil = "sandstone" if surface == "sand" else "dirt"
         materials = {"stone": "stone", "dirt": "soil", "grass_block": "soil",
                      "sand": "glass", "sandstone": "stone", "snow_block": "ice_snow"}
         for name in (surface, soil, "stone"):
@@ -233,8 +248,83 @@ class TerrainField:
                              "minecraft:stone", water, vegetation)
 
 
+def _organic_ridge_values(
+    nx: np.ndarray,
+    nz: np.ndarray,
+    coords: np.ndarray,
+    *,
+    kind: str,
+    seed: int,
+    height: int,
+    relief: float,
+    water_depth: float,
+    wavelength: float,
+    noise: dict[str, Any],
+) -> np.ndarray:
+    """seed 決定の非対称主稜線・副峰包絡・低地湖盆地・Ridged+fBm による有機高さ場を生成する。"""
+    depth, width = nx.shape
+    rng = random.Random(derive_seed(seed, "site.organic", kind))
+    theta = rng.uniform(0.0, math.tau)
+    px0 = 0.22 * math.cos(theta)
+    pz0 = 0.22 * math.sin(theta)
+    ridge_angle = theta + math.pi * 0.5 + rng.uniform(-0.35, 0.35)
+    ux, uz = math.cos(ridge_angle), math.sin(ridge_angle)
+    vx, vz = -uz, ux
+
+    dx0, dz0 = nx - px0, nz - pz0
+    u0 = dx0 * ux + dz0 * uz
+    v0 = dx0 * vx + dz0 * vz
+    v0_curved = v0 - 0.22 * u0 * u0
+    main_ridge = np.exp(-((u0 / 0.72) ** 2 + (v0_curved / 0.34) ** 2))
+
+    px1 = px0 + 0.42 * ux - 0.12 * vx
+    pz1 = pz0 + 0.42 * uz - 0.12 * vz
+    sub1 = 0.72 * np.exp(-(((nx - px1) / 0.36) ** 2 + ((nz - pz1) / 0.32) ** 2))
+
+    px2 = px0 - 0.38 * ux + 0.22 * vx
+    pz2 = pz0 - 0.38 * uz + 0.22 * vz
+    sub2 = 0.62 * np.exp(-(((nx - px2) / 0.34) ** 2 + ((nz - pz2) / 0.30) ** 2))
+
+    envelope = np.maximum(main_ridge, np.maximum(sub1, sub2))
+
+    bx = -0.42 * math.cos(theta)
+    bz = -0.42 * math.sin(theta)
+    basin = np.exp(-(((nx - bx) / 0.48) ** 2 + ((nz - bz) / 0.44) ** 2))
+    basin_scale = 0.55 if kind == "mountain" else 0.35
+    basin_depth = max(0.0, water_depth) * basin_scale * basin
+
+    raw_ridge = sample_noise(
+        coords,
+        derive_seed(seed, "site.ridged", kind),
+        wavelength=max(2.0, wavelength * 1.15),
+        octaves=max(2, noise["octaves"] - 1),
+        persistence=0.45,
+    ).reshape(depth, width)
+    ridged = (1.0 - np.abs(raw_ridge)) ** 1.35
+
+    fbm = sample_noise(
+        coords,
+        derive_seed(seed, "site.noise", kind),
+        wavelength=wavelength * 1.1,
+        octaves=noise["octaves"],
+        persistence=min(0.48, noise["persistence"]),
+    ).reshape(depth, width)
+
+    if kind == "mountain":
+        return (
+            height * 0.20
+            + relief * (0.66 * envelope + 0.24 * envelope * ridged + 0.11 * fbm)
+            - basin_depth
+        )
+    return (
+        height * 0.20
+        + relief * (0.62 * envelope + 0.16 * envelope * ridged + 0.15 * fbm)
+        - basin_depth
+    )
+
+
 def plan_terrain(bounds: AABB, kind: str, settings: dict[str, Any], seed: int,
-                 *, clearance: int = 0) -> TerrainField:
+                 *, clearance: int = 0, organic: bool = False) -> TerrainField:
     """D61の地形帯を計画する。settingsはterrain設定（省略値は既定値）。
 
     clearanceは建築最高部・頭上・表層などSiteで予約した高さの合計。
@@ -259,30 +349,45 @@ def plan_terrain(bounds: AABB, kind: str, settings: dict[str, Any], seed: int,
     x, z = np.meshgrid(np.arange(width) + bounds.min.x, np.arange(depth) + bounds.min.z)
     nx = (x - (bounds.min.x + bounds.max.x) / 2) / max(0.5, (width - 1) / 2)
     nz = (z - (bounds.min.z + bounds.max.z) / 2) / max(0.5, (depth - 1) / 2)
-    radius = np.sqrt(nx * nx + nz * nz)
-    shape = np.clip(1 - radius, 0, 1)
-    if kind == "mountain":
-        shape **= 1.5
-    elif kind == "plateau":
-        shape = np.clip((1 - np.maximum(abs(nx), abs(nz))) * 3, 0, 1)
-    elif kind == "valley":
-        shape = abs(nx)
     relief = height * RELIEF[kind] * config["amplitude"]
     noise = config["noise"]
     wavelength = max(2, noise["scale"] * (2 - 1.5 * config["roughness"]))
     values = np.full((depth, width), height * 0.15)
     if relief:
-        perturbation = sample_noise(np.array([x.ravel(), z.ravel()]),
-                                    derive_seed(seed, "site.noise", kind),
-                                    wavelength=wavelength, octaves=noise["octaves"],
-                                    persistence=noise["persistence"]).reshape(depth, width)
-        if kind == "plateau":
-            perturbation *= 1 - shape
-        values += relief * (shape + 0.25 * perturbation)
-        if kind == "island":
-            edge = np.clip((1 - np.maximum(abs(nx), abs(nz))) * 3, 0, 1)
-            island_limit = (water - bounds.min.y) * edge + relief * edge
-            values = np.minimum(values, island_limit)
+        coords = np.array([x.ravel(), z.ravel()])
+        if organic and kind in ("mountain", "hill"):
+            values = _organic_ridge_values(
+                nx,
+                nz,
+                coords,
+                kind=kind,
+                seed=seed,
+                height=height,
+                relief=relief,
+                water_depth=float(water - bounds.min.y),
+                wavelength=wavelength,
+                noise=noise,
+            )
+        else:
+            radius = np.sqrt(nx * nx + nz * nz)
+            shape = np.clip(1 - radius, 0, 1)
+            if kind == "mountain":
+                shape **= 1.5
+            elif kind == "plateau":
+                shape = np.clip((1 - np.maximum(abs(nx), abs(nz))) * 3, 0, 1)
+            elif kind == "valley":
+                shape = abs(nx)
+            perturbation = sample_noise(coords,
+                                        derive_seed(seed, "site.noise", kind),
+                                        wavelength=wavelength, octaves=noise["octaves"],
+                                        persistence=noise["persistence"]).reshape(depth, width)
+            if kind == "plateau":
+                perturbation *= 1 - shape
+            values += relief * (shape + 0.25 * perturbation)
+            if kind == "island":
+                edge = np.clip((1 - np.maximum(abs(nx), abs(nz))) * 3, 0, 1)
+                island_limit = (water - bounds.min.y) * edge + relief * edge
+                values = np.minimum(values, island_limit)
     coarse = _interpolate(values, min(65, width), min(65, depth))
     delta = _erode(coarse, config["erosion"], derive_seed(seed, "site.erosion", kind)) - coarse
     values += _interpolate(delta, width, depth)
@@ -290,4 +395,6 @@ def plan_terrain(bounds: AABB, kind: str, settings: dict[str, Any], seed: int,
         values = np.minimum(values, island_limit)
     heights = (np.floor(np.clip(values, 0, height) + 0.5) + bounds.min.y).astype(np.int32)
     heights.flags.writeable = delta.flags.writeable = False
-    return TerrainField(bounds, bounds.min.y + height, kind, seed, config, heights, delta, water)
+    return TerrainField(
+        bounds, bounds.min.y + height, kind, seed, config, heights, delta, water, organic=organic
+    )

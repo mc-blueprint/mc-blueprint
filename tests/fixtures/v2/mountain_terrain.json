@@ -1,0 +1,51 @@
+{
+  "formatVersion": 2,
+  "minecraftVersion": "1.21.11",
+  "seed": 23,
+  "size": [48, 40, 48],
+  "palette": {
+    "water": "minecraft:water",
+    "snow": "minecraft:snow"
+  },
+  "nodes": [
+    {
+      "type": "terrain_decl",
+      "nodeId": "mountain_base",
+      "from": [0, 0, 0],
+      "to": [47, 39, 47],
+      "kind": "mountain",
+      "seed": 23,
+      "amplitude": 0.85,
+      "roughness": 0.55,
+      "erosion": 0.35,
+      "caves": 0.25,
+      "waterLevel": 8,
+      "vegetation": 0.5,
+      "overhangs": true,
+      "arches": true,
+      "mainCave": true,
+      "entrances": 2,
+      "stage": "terrain_base"
+    },
+    {
+      "type": "fill",
+      "nodeId": "mountain_waterfall",
+      "from": [19, 8, 21],
+      "to": [20, 19, 22],
+      "palette": "water",
+      "stage": "grading_water"
+    },
+    {
+      "type": "surface_layer",
+      "nodeId": "summit_snow",
+      "from": [0, 0, 0],
+      "to": [47, 39, 47],
+      "palette": "snow",
+      "placement": "above",
+      "minY": 22,
+      "maxSlope": 2,
+      "requireSkyVisible": true,
+      "stage": "surface_layer"
+    }
+  ]
+}

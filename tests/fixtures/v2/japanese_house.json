@@ -1,0 +1,158 @@
+{
+  "formatVersion": 2,
+  "minecraftVersion": "1.21.11",
+  "seed": 7,
+  "size": [19, 15, 15],
+  "palette": {
+    "foundation": "minecraft:stone_bricks",
+    "floor": "minecraft:spruce_planks",
+    "wall": "minecraft:white_terracotta",
+    "pillar": "minecraft:dark_oak_log[axis=y]",
+    "window": "minecraft:white_stained_glass_pane",
+    "door_lower": "minecraft:spruce_door[facing=south,half=lower,hinge=left,open=false]",
+    "door_upper": "minecraft:spruce_door[facing=south,half=upper,hinge=left,open=false]",
+    "roof_full": "minecraft:deepslate_tiles",
+    "roof_stairs": "minecraft:deepslate_tile_stairs",
+    "roof_slab": "minecraft:deepslate_tile_slab",
+    "roof_ridge": "minecraft:deepslate_tile_wall"
+  },
+  "nodes": [
+    {
+      "type": "fill",
+      "nodeId": "house_foundation",
+      "from": [2, 0, 1],
+      "to": [16, 0, 13],
+      "palette": "foundation"
+    },
+    {
+      "type": "fill",
+      "nodeId": "house_floor",
+      "from": [3, 1, 2],
+      "to": [15, 1, 12],
+      "palette": "floor"
+    },
+    {
+      "type": "span_layout",
+      "nodeId": "front_facade",
+      "origin": [3, 2, 2],
+      "axis": "x",
+      "totalLength": 13,
+      "cornerStartWidth": 1,
+      "cornerEndWidth": 1,
+      "bayWidth": 3,
+      "separatorWidth": 1,
+      "remainderPolicy": "reject",
+      "cornerStart": [
+        {"type": "fill", "from": [0, 0, 0], "to": [0, 4, 0], "palette": "pillar"}
+      ],
+      "cornerEnd": [
+        {"type": "fill", "from": [0, 0, 0], "to": [0, 4, 0], "palette": "pillar"}
+      ],
+      "separatorPost": [
+        {"type": "fill", "from": [0, 0, 0], "to": [0, 4, 0], "palette": "pillar"}
+      ],
+      "bay": [
+        {"type": "fill", "from": [0, 0, 0], "to": [2, 4, 0], "palette": "wall"},
+        {"type": "fill", "from": [0, 1, 0], "to": [2, 2, 0], "palette": "window"}
+      ],
+      "slotOverrides": {
+        "center": [
+          {"type": "fill", "from": [0, 0, 0], "to": [2, 4, 0], "palette": "wall"},
+          {"type": "set", "position": [1, 0, 0], "palette": "door_lower"},
+          {"type": "set", "position": [1, 1, 0], "palette": "door_upper"}
+        ]
+      }
+    },
+    {
+      "type": "span_layout",
+      "nodeId": "back_facade",
+      "origin": [3, 2, 12],
+      "axis": "x",
+      "totalLength": 13,
+      "cornerStartWidth": 1,
+      "cornerEndWidth": 1,
+      "bayWidth": 3,
+      "separatorWidth": 1,
+      "remainderPolicy": "reject",
+      "cornerStart": [
+        {"type": "fill", "from": [0, 0, 0], "to": [0, 4, 0], "palette": "pillar"}
+      ],
+      "cornerEnd": [
+        {"type": "fill", "from": [0, 0, 0], "to": [0, 4, 0], "palette": "pillar"}
+      ],
+      "separatorPost": [
+        {"type": "fill", "from": [0, 0, 0], "to": [0, 4, 0], "palette": "pillar"}
+      ],
+      "bay": [
+        {"type": "fill", "from": [0, 0, 0], "to": [2, 4, 0], "palette": "wall"},
+        {"type": "fill", "from": [0, 1, 0], "to": [2, 2, 0], "palette": "window"}
+      ]
+    },
+    {
+      "type": "span_layout",
+      "nodeId": "west_wall",
+      "origin": [3, 2, 2],
+      "axis": "z",
+      "totalLength": 11,
+      "cornerStartWidth": 1,
+      "cornerEndWidth": 1,
+      "bayWidth": 4,
+      "separatorWidth": 1,
+      "remainderPolicy": "reject",
+      "cornerStart": [
+        {"type": "fill", "from": [0, 0, 0], "to": [0, 4, 0], "palette": "pillar"}
+      ],
+      "cornerEnd": [
+        {"type": "fill", "from": [0, 0, 0], "to": [0, 4, 0], "palette": "pillar"}
+      ],
+      "separatorPost": [
+        {"type": "fill", "from": [0, 0, 0], "to": [0, 4, 0], "palette": "pillar"}
+      ],
+      "bay": [
+        {"type": "fill", "from": [0, 0, 0], "to": [0, 4, 3], "palette": "wall"}
+      ]
+    },
+    {
+      "type": "span_layout",
+      "nodeId": "east_wall",
+      "origin": [15, 2, 2],
+      "axis": "z",
+      "totalLength": 11,
+      "cornerStartWidth": 1,
+      "cornerEndWidth": 1,
+      "bayWidth": 4,
+      "separatorWidth": 1,
+      "remainderPolicy": "reject",
+      "cornerStart": [
+        {"type": "fill", "from": [0, 0, 0], "to": [0, 4, 0], "palette": "pillar"}
+      ],
+      "cornerEnd": [
+        {"type": "fill", "from": [0, 0, 0], "to": [0, 4, 0], "palette": "pillar"}
+      ],
+      "separatorPost": [
+        {"type": "fill", "from": [0, 0, 0], "to": [0, 4, 0], "palette": "pillar"}
+      ],
+      "bay": [
+        {"type": "fill", "from": [0, 0, 0], "to": [0, 4, 3], "palette": "wall"}
+      ]
+    },
+    {
+      "type": "tapered_roof",
+      "nodeId": "house_roof",
+      "footprint": "rect",
+      "style": "hip",
+      "origin": [3, 7, 2],
+      "width": 13,
+      "depth": 11,
+      "overhang": 2,
+      "slope": 0.7,
+      "curve": 0.25,
+      "materials": {
+        "full": {"palette": "roof_full"},
+        "stairs": {"palette": "roof_stairs"},
+        "slab": {"palette": "roof_slab"},
+        "ridge": {"palette": "roof_ridge"}
+      }
+    }
+  ]
+}

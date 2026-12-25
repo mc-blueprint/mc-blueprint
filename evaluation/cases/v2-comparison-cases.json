@@ -1,0 +1,89 @@
+{
+  "schemaVersion": 1,
+  "recordType": "v2-comparison-cases",
+  "defaultMinecraftVersion": "26.4.1",
+  "defaultPhysicsPolicy": "vanilla_paste",
+  "cases": [
+    {
+      "caseId": "japanese_house",
+      "title": "和風住宅",
+      "prompt": "Minecraft Java Edition 26.4.1 向けに、19x15x15 以内で伝統的な和風住宅を設計せよ。基礎は石レンガ、床はトウヒ板、白漆喰調の壁に濃色の木軸組（柱・梁）、左右対称で等間隔の柱間・窓割り、正面中央の玄関扉、深い軒先を持つ寄棟または入母屋系の暗色瓦屋根を備えること。Nether・End 等のファンタジー系ブロックは使用禁止とし、vanilla_paste ポリシーで物理破綻ゼロを満たすこと。",
+      "minecraftVersion": "26.4.1",
+      "physicsPolicy": "vanilla_paste",
+      "allowFantasy": false,
+      "expectedSize": [19, 15, 15],
+      "seed": 7,
+      "expectedChecks": [
+        "白壁と濃色木軸組の配色整合",
+        "柱間・窓割りの反復ずれ 0 件",
+        "寄棟/入母屋系屋根と軒先の成立",
+        "世界観不整合ブロック混入 0 件",
+        "vanilla_paste 物理違反 0 件",
+        "宣言サイズ 19x15x15 以内"
+      ],
+      "repetitionCheckMode": "span_or_x_symmetry",
+      "renderViews": ["iso", "front", "top"],
+      "lighting": "inspection"
+    },
+    {
+      "caseId": "medieval_tower",
+      "title": "中世丸塔",
+      "prompt": "Minecraft Java Edition 26.4.1 向けに、25x32x25 以内で中世の石造丸塔を設計せよ。石基壇の上に円筒状の石壁を立ち上げ、均等配置の開口と上階床、円錐状の赤レンガ屋根、頂部の旗または屋上細部を備えること。Nether・End 等のファンタジー系ブロックは使用禁止とし、vanilla_paste ポリシーで物理破綻ゼロを満たすこと。",
+      "minecraftVersion": "26.4.1",
+      "physicsPolicy": "vanilla_paste",
+      "allowFantasy": false,
+      "expectedSize": [25, 32, 25],
+      "seed": 11,
+      "expectedChecks": [
+        "円筒石壁と円錐屋根の造形整合",
+        "円周・軸対称構造の反復ずれ 0 件",
+        "開口と屋上細部の成立",
+        "世界観不整合ブロック混入 0 件",
+        "vanilla_paste 物理違反 0 件",
+        "宣言サイズ 25x32x25 以内"
+      ],
+      "repetitionCheckMode": "span_or_radial_symmetry",
+      "renderViews": ["iso", "front", "top"],
+      "lighting": "inspection"
+    },
+    {
+      "caseId": "mountain_terrain",
+      "title": "山岳（自然地形）",
+      "prompt": "Minecraft Java Edition 26.4.1 向けに、48x40x48 以内で立体的な山岳自然地形を設計せよ。起伏のある山体・主洞窟と開口・石アーチ・高所から湖へ落ちる滝・山頂付近の積雪・地表植生を一体空間として構成すること。Nether・End 等のファンタジー系ブロックは使用禁止とし、vanilla_paste ポリシーで物理破綻ゼロを満たすこと。",
+      "minecraftVersion": "26.4.1",
+      "physicsPolicy": "vanilla_paste",
+      "allowFantasy": false,
+      "expectedSize": [48, 40, 48],
+      "seed": 23,
+      "expectedChecks": [
+        "洞窟・石アーチ・滝・湖・山頂積雪・植生の一体合成",
+        "世界観不整合ブロック混入 0 件",
+        "vanilla_paste 物理違反 0 件",
+        "宣言サイズ 48x40x48 以内"
+      ],
+      "repetitionCheckMode": "none",
+      "renderViews": ["iso", "front", "top"],
+      "lighting": "inspection"
+    },
+    {
+      "caseId": "medieval_castle",
+      "title": "中世城郭",
+      "prompt": "Minecraft Java Edition 26.4.1 向けに、51x32x51 以内で中世城郭を設計せよ。外周を囲む環状堀と石または木製の橋、段状の丘と中庭、規則的な胸壁を持つ外壁、四隅の隅櫓（塔）、中央主棟を備えること。Nether・End 等のファンタジー系ブロックは使用禁止とし、vanilla_paste ポリシーで物理破綻ゼロを満たすこと。",
+      "minecraftVersion": "26.4.1",
+      "physicsPolicy": "vanilla_paste",
+      "allowFantasy": false,
+      "expectedSize": [51, 32, 51],
+      "seed": 17,
+      "expectedChecks": [
+        "段状の丘・環状堀・橋・外壁・四隅塔・中央主棟の全体構成",
+        "外壁・胸壁・四隅塔の反復ずれ 0 件",
+        "世界観不整合ブロック混入 0 件",
+        "vanilla_paste 物理違反 0 件",
+        "宣言サイズ 51x32x51 以内"
+      ],
+      "repetitionCheckMode": "span_or_perimeter_symmetry",
+      "renderViews": ["iso", "front", "top"],
+      "lighting": "inspection"
+    }
+  ]
+}

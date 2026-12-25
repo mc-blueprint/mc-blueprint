@@ -22,7 +22,7 @@ from typing import IO
 from mcblueprint.errors import BlueprintError
 
 VERSION_MANIFEST_URL = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"
-SUPPORTED_VERSIONS = ("1.21.11", "26.1.2", "26.2", "26.3")
+SUPPORTED_VERSIONS = ("1.21.11", "26.1.2", "26.2", "26.3", "26.4.1")
 _CHUNK_SIZE = 1024 * 1024
 _LOCKS_GUARD = threading.Lock()
 _PROCESS_LOCKS: dict[str, threading.Lock] = {}

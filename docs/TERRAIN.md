@@ -99,12 +99,13 @@ main_caveは中央の楕円体と入口までの楕円体列を作り、隣接�
 `cave.entrance#`接頭辞を使わず、入力した各空洞はbounds内に殻厚2を確保する。
 入口列は中央空洞から生成する。外部BuildSpecにchambersは追加しない。
 archesは底面から立つ2本の支持部と楕円形の開口・上部を確保する。
-開口は地形のZ両端まで掘り抜き、前後の地盤に閉じ込められないようにする。
-主空洞とアーチは別計画で扱う。いずれもXZ各15以上・地形帯16以上を要求し、
+開口はアーチ自身のZ範囲（`arch.min.z..arch.max.z`）に限定し、範囲外の地形を貫通掘削しない。
+主空洞とアーチは岩盤被り厚2を確保する空間非干渉配置で共存できる（非干渉に収まらない場合は
+BlueprintError）。いずれもXZ各15以上・地形帯16以上を要求し、
 収まらない形状や入口数を黙って縮小しない。
 
 `TerrainDensity.sample(region)` は世界座標の閉区間に対して `(y,z,x)` の
-density/cavity/support/opening配列を返す。openingは外部までの必須開口全体。
+density/cavity/support/opening配列を返す。openingはアーチ領域内の必須開口。
 計画外の照会はBlueprintError。
 計画には3D配列・全体連結ラベルを保持せず、2D場と形状・接続グラフだけを持つ。
 `to_dict()` / `TerrainDensity.from_dict()` は2D場を含むJSONとSHA-256で再開する。
@@ -124,9 +125,10 @@ terrain単独のmake・Site接続は専用planner、複合敷地の造成は各S
 表層材と植生候補はH04のcolumnを再利用する。水は非地盤セルの世界座標水位以下へ
 置き、主空洞の既定水位はなし。明示した水位だけ主空洞にも適用する。
 木・草は最上面がcolumn.topと一致するときだけ配置し、樹冠も隣接領域へ切り出す。
-アーチの保証支持部として石になった地表候補には木・草を置かない。
+アーチまたは主空洞の保証支持部として石になった地表候補には木・草を置かない。
+主空洞が有効でも `terrain.vegetation` が正なら、支持部以外の健全な地表へ植生を配置する。
 木の幹が地盤と衝突する候補は採用しない。
-樹冠も密度が空気のセルだけに置き、隣接列の地盤や必須支持部を上書きしない。
+樹冠も密度が空気かつ開口・主空洞外のセルだけに置き、隣接列の地盤や必須支持部を上書きしない。
 
 roleは `terrain.ground / terrain.cavity / terrain.opening / terrain.support / terrain.water /
 terrain.vegetation`、既定elementはterrain#0、sourceはconfig.terrain

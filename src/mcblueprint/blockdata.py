@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from dataclasses import dataclass, field
 from functools import cache
@@ -174,3 +175,90 @@ def _unsupported_message(version: str) -> str:
         f"Unsupported Minecraft version {version!r}. "
         f"Supported versions: {', '.join(supported_versions())}"
     )
+
+
+def verify_v2_sidecar(version: str) -> dict[str, Any]:
+    """指定版の blockdata v2 サイドカーの lock・SHA-256・ベース整合を検証して返す。
+
+    不整合・欠損・未知 formatVersion は BlueprintError を送出する。
+    """
+    if not is_supported(version):
+        raise BlueprintError(_unsupported_message(version))
+    data_root = _data_root()
+    try:
+        lock = json.loads(data_root.joinpath("lock.json").read_text(encoding="utf-8"))
+    except (FileNotFoundError, ValueError) as exc:
+        raise BlueprintError(f"data/lock.json の読込に失敗しました: {exc}") from exc
+    if not isinstance(lock, dict):
+        raise BlueprintError("data/lock.json のルートは object である必要があります")
+
+    sidecar_lock = lock.get("blockdataV2Sidecar")
+    if not isinstance(sidecar_lock, dict):
+        raise BlueprintError("data/lock.json に blockdataV2Sidecar 項目がありません")
+    base_lock = lock.get("blockdata")
+    if not isinstance(base_lock, dict):
+        raise BlueprintError("data/lock.json に blockdata 項目がありません")
+
+    sidecar_name = f"blockdata-v2-sidecar-{version}.json"
+    base_name = f"blockdata-{version}.json"
+    expected_sidecar_sha = sidecar_lock.get("sha256", {}).get(sidecar_name)
+    expected_base_sha = sidecar_lock.get("baseBlockdataSha256", {}).get(version)
+    locked_base_sha = base_lock.get("sha256", {}).get(base_name)
+    if not isinstance(expected_sidecar_sha, str) or not isinstance(expected_base_sha, str):
+        raise BlueprintError(f"data/lock.json に版 {version} のサイドカー登録がありません")
+    if expected_base_sha != locked_base_sha:
+        raise BlueprintError(
+            f"data/lock.json の baseBlockdataSha256({version}) が blockdata lock と一致しません"
+        )
+
+    sidecar_res = data_root.joinpath("blockdata", "v2", sidecar_name)
+    base_res = data_root.joinpath("blockdata", base_name)
+    if not sidecar_res.is_file():
+        raise BlueprintError(f"blockdata v2 サイドカーが見つかりません: {sidecar_name}")
+    if not base_res.is_file():
+        raise BlueprintError(f"ベース blockdata が見つかりません: {base_name}")
+
+    sidecar_bytes = sidecar_res.read_bytes()
+    actual_sidecar_sha = hashlib.sha256(sidecar_bytes).hexdigest()
+    if actual_sidecar_sha != expected_sidecar_sha:
+        raise BlueprintError(
+            f"{sidecar_name} の SHA-256 が lock.json と一致しません"
+        )
+
+    actual_base_sha = hashlib.sha256(base_res.read_bytes()).hexdigest()
+    if actual_base_sha != expected_base_sha:
+        raise BlueprintError(
+            f"{base_name} の実 SHA-256 が baseBlockdataSha256 と一致しません"
+        )
+
+    try:
+        raw = json.loads(sidecar_bytes.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise BlueprintError(f"{sidecar_name} の JSON が不正です: {exc}") from exc
+    if not isinstance(raw, dict):
+        raise BlueprintError(f"{sidecar_name} のルートは object である必要があります")
+    if raw.get("formatVersion") != 1:
+        raise BlueprintError(
+            f"{sidecar_name} の formatVersion が未対応です: {raw.get('formatVersion')!r}"
+        )
+    if raw.get("minecraftVersion") != version:
+        raise BlueprintError(
+            f"{sidecar_name} の minecraftVersion({raw.get('minecraftVersion')!r}) が不一致です"
+        )
+    if raw.get("dataVersion") != data_version(version):
+        raise BlueprintError(
+            f"{sidecar_name} の dataVersion({raw.get('dataVersion')!r}) が不一致です"
+        )
+    if raw.get("baseBlockdataSha256") != actual_base_sha:
+        raise BlueprintError(
+            f"{sidecar_name} 内の baseBlockdataSha256 が同梱 {base_name} と一致しません"
+        )
+    if not isinstance(raw.get("blocks"), dict):
+        raise BlueprintError(f"{sidecar_name} の blocks は object である必要があります")
+    return raw
+
+
+@cache
+def load_v2_sidecar(version: str) -> dict[str, Any]:
+    """検証済みの blockdata v2 サイドカーをキャッシュ付きで読み込む。"""
+    return verify_v2_sidecar(version)

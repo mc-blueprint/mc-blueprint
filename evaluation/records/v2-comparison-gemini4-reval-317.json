@@ -1,0 +1,183 @@
+{
+  "schemaVersion": 1,
+  "recordType": "v2-comparison-report",
+  "experimentId": "issue-317-mountain-terrain-reval-gemini4",
+  "generatedAt": "2026-12-24T14:58:05Z",
+  "parentModel": "gemini-4-neon",
+  "parentEffort": "default",
+  "notes": "GCP Vertex AI (gemini-4-neon, effort=default) Issue #317 改善後の mountain_terrain::v2_mcp 再測定追補。ユーザー目視評価反映済み（通過）。",
+  "cases": [
+    {
+      "caseId": "mountain_terrain",
+      "title": "山岳（自然地形）",
+      "prompt": "Minecraft Java Edition 26.4.1 向けに、48x40x48 以内で立体的な山岳自然地形を設計せよ。起伏のある山体・主洞窟と開口・石アーチ・高所から湖へ落ちる滝・山頂付近の積雪・地表植生を一体空間として構成すること。Nether・End 等のファンタジー系ブロックは使用禁止とし、vanilla_paste ポリシーで物理破綻ゼロを満たすこと。",
+      "minecraftVersion": "26.4.1",
+      "physicsPolicy": "vanilla_paste",
+      "allowFantasy": false,
+      "expectedSize": [
+        48,
+        40,
+        48
+      ],
+      "seed": 23,
+      "expectedChecks": [
+        "洞窟・石アーチ・滝・湖・山頂積雪・植生の一体合成",
+        "世界観不整合ブロック混入 0 件",
+        "vanilla_paste 物理違反 0 件",
+        "宣言サイズ 48x40x48 以内"
+      ],
+      "repetitionCheckMode": "none",
+      "renderViews": [
+        "iso",
+        "front",
+        "top"
+      ],
+      "lighting": "inspection"
+    }
+  ],
+  "results": [
+    {
+      "caseId": "mountain_terrain",
+      "path": "v2_mcp",
+      "minecraftVersion": "26.4.1",
+      "succeeded": true,
+      "error": null,
+      "worldview": {
+        "allowFantasy": false,
+        "disallowedBlockTypes": [],
+        "disallowedBlockTypeCount": 0,
+        "disallowedCellCount": 0,
+        "perBlockCounts": {}
+      },
+      "physics": {
+        "policy": "vanilla_paste",
+        "checkedCells": 29884,
+        "violationGroupCount": 0,
+        "violationCellCount": 0,
+        "isValid": true,
+        "unverifiedScopeCount": 4940,
+        "violationCodes": {}
+      },
+      "repetition": {
+        "mode": "none",
+        "applicable": false,
+        "driftCount": 0,
+        "spanDiagnosticErrors": 0,
+        "slotMismatchCount": 0,
+        "symmetryMismatchCells": 0,
+        "symmetryRatio": null,
+        "details": []
+      },
+      "size": {
+        "declaredSize": [
+          48,
+          40,
+          48
+        ],
+        "actualSize": [
+          48,
+          40,
+          48
+        ],
+        "nonAirCells": 29884,
+        "sizeMismatch": false
+      },
+      "efficiency": {
+        "inputTokens": 116582,
+        "outputTokens": 27102,
+        "thoughtsTokens": 10206,
+        "totalTokens": 143684,
+        "cachedInputTokens": 77637,
+        "cacheCreationTokens": null,
+        "imageTokens": null,
+        "apiCalls": 8,
+        "roundTrips": 8,
+        "errorFixRoundTrips": 0,
+        "elapsedMs": 230875.0,
+        "actualModel": "gemini-4-neon",
+        "actualEffort": "default",
+        "estimatedCostUsd": 0.58159275,
+        "costStatus": "estimated",
+        "measurementMode": "measured"
+      }
+    }
+  ],
+  "visualEvaluations": {
+    "mountain_terrain": {
+      "status": "v2_superior",
+      "vsV1Make": "v2_superior",
+      "vsV1DirectJson": "v2_superior",
+      "reviewer": "user",
+      "notes": "ユーザー目視通過（Issue #317 改善後の再測定でドーム化・直方体アーチ・物理違反を解消）"
+    }
+  },
+  "acceptance": {
+    "overallStatus": "pending",
+    "criteria": [
+      {
+        "criterionId": "worldview_zero",
+        "label": "世界観不整合ブロック混入 0 件",
+        "status": "passed",
+        "summary": "全 1 課題で世界観不整合ブロック混入 0 件を確認。",
+        "details": {}
+      },
+      {
+        "criterionId": "repetition_zero",
+        "label": "反復ずれ 0 件",
+        "status": "passed",
+        "summary": "全 1 課題で反復ずれ 0 件を確認。",
+        "details": {}
+      },
+      {
+        "criterionId": "physics_zero",
+        "label": "対象 PhysicsPolicy 物理違反 0 件",
+        "status": "passed",
+        "summary": "全 1 課題で物理違反 0 件を確認。",
+        "details": {}
+      },
+      {
+        "criterionId": "size_consistent",
+        "label": "宣言サイズと実寸の整合",
+        "status": "passed",
+        "summary": "全 1 課題で宣言サイズ整合を確認。",
+        "details": {}
+      },
+      {
+        "criterionId": "token_reduction",
+        "label": "直接 Blueprint JSON 比での出力トークン大幅削減",
+        "status": "pending",
+        "summary": "実測トークン未取得の課題があるため未確定です: ['mountain_terrain']",
+        "details": {
+          "unmeasuredCases": [
+            "mountain_terrain"
+          ]
+        }
+      },
+      {
+        "criterionId": "visual_quality",
+        "label": "目視品質優位（v1 make 優位・直接 JSON 同等以上）",
+        "status": "passed",
+        "summary": "全 1 課題で目視品質基準を達成。",
+        "details": {}
+      }
+    ],
+    "pendingReasons": [
+      "実測トークン未取得の課題があるため未確定です: ['mountain_terrain']"
+    ],
+    "failedReasons": []
+  },
+  "usageSummary": {
+    "totalApiCalls": 8,
+    "totalInputTokens": 116582,
+    "totalOutputTokens": 27102,
+    "totalThoughtsTokens": 10206,
+    "totalCachedInputTokens": 77637,
+    "totalImageTokens": 0,
+    "totalEstimatedCostUsd": 0.581593,
+    "costStatus": "estimated",
+    "observedModelVersions": [
+      "gemini-4-neon"
+    ],
+    "stopReason": null
+  }
+}

@@ -99,6 +99,14 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     subparsers = parser.add_subparsers(dest="command", metavar="<command>")
+    mcp = subparsers.add_parser("mcp", help="v2 MCP サーバーを起動")
+    mcp.add_argument("--transport", choices=("stdio", "streamable-http"), default="stdio")
+    mcp.add_argument("--host", default="127.0.0.1")
+    mcp.add_argument("--port", type=int, default=8000)
+    mcp.add_argument("--state-dir", type=Path, default=Path(".mcblueprint/state"))
+    mcp.add_argument("--export-dir", type=Path, default=Path(".mcblueprint/exports"))
+    mcp.add_argument("--bearer-token-env", default="MCBLUEPRINT_MCP_TOKEN",
+                     help="HTTP 認証トークンを格納した環境変数名")
 
     validate_parser = subparsers.add_parser(
         "validate", help="check a blueprint and report every problem"
@@ -377,6 +385,12 @@ def _add_render_parser(subparsers) -> None:
     parser.add_argument("--setup", action="store_true", help="対応Chromiumだけを取得する")
     parser.add_argument("--views", help="iso,front,top（既定は全3視点）")
     parser.add_argument("--out", type=Path, help="画像保存先（既定preview/）")
+    parser.add_argument(
+        "--lighting",
+        choices=("vanilla", "inspection"),
+        default=None,
+        help="照明プリセット（vanilla / inspection、既定vanilla）",
+    )
     parser.add_argument("--set", action="append", default=[], metavar="KEY=VALUE")
     parser.add_argument("--minecraft-version")
 
@@ -419,6 +433,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.print_help()
         return EXIT_USAGE_ERROR
     commands = {
+        "mcp": _run_mcp,
         "validate": _run_validate,
         "traverse": _run_traverse,
         "build": _run_build,
@@ -452,6 +467,21 @@ def main(argv: Sequence[str] | None = None) -> int:
         return EXIT_USAGE_ERROR
 
 
+def _run_mcp(args: argparse.Namespace, out: TextIO) -> int:
+    import os
+
+    from mcblueprint.v2 import create_mcp_server
+
+    remote = args.transport == "streamable-http"
+    token = os.environ.get(args.bearer_token_env) if remote else None
+    server = create_mcp_server(
+        args.state_dir, args.export_dir, host=args.host, port=args.port,
+        bearer_token=token, transport=args.transport,
+    )
+    server.run(transport=args.transport)
+    return EXIT_OK
+
+
 def _run_render(args: argparse.Namespace, out: TextIO) -> int:
     from mcblueprint.assets import ensure_assets
     from mcblueprint.render import VIEWS, render, setup
@@ -459,7 +489,8 @@ def _run_render(args: argparse.Namespace, out: TextIO) -> int:
 
     if args.setup:
         if (args.input is not None or args.views is not None
-                or args.out is not None or args.set or args.minecraft_version):
+                or args.out is not None or args.lighting is not None
+                or args.set or args.minecraft_version):
             raise BlueprintError("--setupは入力・描画オプションと併用できません")
         setup()
         return EXIT_OK
@@ -468,11 +499,15 @@ def _run_render(args: argparse.Namespace, out: TextIO) -> int:
     views = tuple((args.views if args.views is not None else "iso,front,top").split(","))
     if not views or len(set(views)) != len(views) or any(v not in VIEWS for v in views):
         raise BlueprintError("--viewsはiso,front,topから重複なしで指定してください")
+    lighting = args.lighting or "vanilla"
     try:
         prepared = prepare_input(args.input, overrides=args.set,
                                  minecraft_version=args.minecraft_version)
         assets = ensure_assets(prepared.scene["minecraftVersion"], prepared.config["assets"])
-        for path in render(prepared, assets, args.out or Path("preview"), views=views, out=out):
+        for path in render(
+            prepared, assets, args.out or Path("preview"),
+            views=views, out=out, lighting=lighting,
+        ):
             print(f"Wrote {path.as_posix()}", file=out)
     except (OSError, ValueError) as exc:
         raise BlueprintError(f"render: {exc}") from exc

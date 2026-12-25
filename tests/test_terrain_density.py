@@ -3,7 +3,6 @@
 import copy
 import json
 import weakref
-from collections import deque
 from dataclasses import replace
 
 import numpy as np
@@ -34,6 +33,7 @@ def blueprint(plan):
 
 
 @pytest.mark.parametrize("features", [{}, {"arches": True}, {"main_cave": True, "entrances": 4},
+    {"main_cave": True, "arches": True, "entrances": 1},
     {"main_cave": True, "chambers": (
         CaveNode("central", Vec3(13, 14, 27), Vec3(14, 12, 12)),
         CaveNode("auxiliary", Vec3(23, 14, 27), Vec3(7, 10, 9)))}])
@@ -245,46 +245,87 @@ def test_completed_shapes_and_negative_cases(features):
 
 
 @pytest.mark.parametrize("overhangs", [False, True])
-def test_arch_opening_connects_to_exterior(overhangs):
+def test_arch_opening_bounded_to_arch_z_range(overhangs):
     plan = plan_density(field(caves=0), arches=True, overhangs=overhangs)
     volume = generate(load_blueprint_dict(blueprint(plan)))
     sample = plan.sample(BOUNDS)
-    passable = np.zeros(sample.density.shape, dtype=bool)
-    for pos, state in volume:
-        offset = pos - BOUNDS.min
-        passable[offset.y, offset.z, offset.x] = state.id in {
-            "minecraft:air", "minecraft:water"}
-    reached = np.zeros_like(passable)
-    boundary = np.zeros_like(passable)
-    boundary[:, (0, -1), :] = True
-    queue = deque(map(tuple, np.argwhere(passable & boundary)))
-    for point in queue:
-        reached[point] = True
-    while queue:
-        point = queue.popleft()
-        for axis in range(3):
-            for step in (-1, 1):
-                neighbor = list(point)
-                neighbor[axis] += step
-                if not 0 <= neighbor[axis] < passable.shape[axis]:
-                    continue
-                neighbor = tuple(neighbor)
-                if passable[neighbor] and not reached[neighbor]:
-                    reached[neighbor] = True
-                    queue.append(neighbor)
-    assert sample.opening.any()
-    assert np.all(reached[sample.opening])
-    assert not check_density_region(plan, volume, BOUNDS)
     a = plan.arch
-    for z in (BOUNDS.min.z, (BOUNDS.min.z + a.min.z) // 2, a.min.z, BOUNDS.max.z):
+    assert a is not None
+    assert sample.opening.any()
+    z_indices = np.argwhere(sample.opening)[:, 1] + BOUNDS.min.z
+    assert int(z_indices.min()) >= a.min.z
+    assert int(z_indices.max()) <= a.max.z
+    assert not check_density_region(plan, volume, BOUNDS)
+    for z in (a.min.z, (a.min.z + a.max.z) // 2, a.max.z):
         point = Vec3((a.min.x + a.max.x) // 2, a.min.y + 8, z)
         assert volume.attributes(point).role == "terrain.opening"
         volume.set(point, BlockState.parse("stone"))
         assert "アーチの開口が閉塞しています" in check_density_region(plan, volume, BOUNDS)
         volume.set(point, BlockState.parse("air"))
+    for z in (BOUNDS.min.z, a.min.z - 1, a.max.z + 1, BOUNDS.max.z):
+        point = Vec3((a.min.x + a.max.x) // 2, a.min.y + 8, z)
+        assert not plan.sample(AABB(point, point)).opening.item()
+        assert volume.attributes(point).role != "terrain.opening"
 
 
-@pytest.mark.parametrize("features", [{"main_cave": True}, {"arches": True}])
+def test_arch_opening_z_bounds_out_of_range_false():
+    box = AABB(Vec3(0, 0, 0), Vec3(47, 47, 47))
+    terrain = plan_terrain(box, "mountain", {"erosion": 0, "vegetation": 1}, 42)
+    plan = plan_density(terrain, arches=True)
+    a = plan.arch
+    assert a is not None
+    cx = (a.min.x + a.max.x) // 2
+    cy = a.min.y + 3
+    for z in (0, a.min.z - 1, a.max.z + 1, 47):
+        point = Vec3(cx, cy, z)
+        assert not plan.sample(AABB(point, point)).opening.item()
+    for z in range(a.min.z, a.max.z + 1):
+        point = Vec3(cx, cy, z)
+        assert plan.sample(AABB(point, point)).opening.item()
+
+
+@pytest.mark.parametrize("entrances", [1, 4])
+def test_main_cave_arches_and_surface_vegetation_coexist(entrances):
+    plan = plan_density(field(caves=0.3, vegetation=1), main_cave=True, arches=True,
+                        entrances=entrances)
+    assert plan.arch is not None and plan.nodes
+    assert TerrainDensity.from_dict(json.loads(json.dumps(plan.to_dict()))).to_dict() == (
+        plan.to_dict()
+    )
+    sample = plan.sample(BOUNDS)
+    assert sample.cavity.any() and sample.opening.any() and sample.support.any()
+    assert not np.any(sample.cavity & sample.opening)
+    assert not np.any(sample.cavity & sample.support)
+    assert not np.any(sample.opening & sample.support)
+    volume = generate(load_blueprint_dict(blueprint(plan)))
+    assert not check_density_region(plan, volume, BOUNDS)
+    veg_roles = {
+        pos for pos, _ in volume if volume.attributes(pos).role == "terrain.vegetation"
+    }
+    assert veg_roles
+    # 植生は主空洞・アーチ開口・支持部を侵食しない。
+    for pos in veg_roles:
+        cell = plan.sample(AABB(pos, pos))
+        assert not cell.cavity.item()
+        assert not cell.opening.item()
+        assert not cell.support.item()
+    dry = plan_density(field(caves=0.3, vegetation=0), main_cave=True, arches=True,
+                       entrances=entrances)
+    dry_volume = generate(load_blueprint_dict(blueprint(dry)))
+    assert not any(
+        dry_volume.attributes(pos).role == "terrain.vegetation" for pos, _ in dry_volume
+    )
+
+
+def test_main_cave_and_arches_reject_spatial_interference():
+    tight = plan_terrain(AABB(Vec3(0, 0, 0), Vec3(19, 19, 19)), "flat",
+                         {"erosion": 0, "vegetation": 0}, 42, clearance=0)
+    with pytest.raises(BlueprintError, match="空間干渉"):
+        plan_density(tight, main_cave=True, arches=True, entrances=4)
+
+
+@pytest.mark.parametrize("features", [{"main_cave": True}, {"arches": True},
+                                      {"main_cave": True, "arches": True}])
 def test_region_required_shapes_with_halo(features):
     plan = plan_density(field(caves=1), **features)
     loaded = load_blueprint_dict(blueprint(plan))

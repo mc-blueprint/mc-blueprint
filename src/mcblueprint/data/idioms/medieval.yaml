@@ -1,0 +1,152 @@
+formatVersion: 1
+style: medieval
+idioms:
+  - id: medieval.recessed_shuttered_window
+    category: window
+    summary: 後退ガラス板・上下逆さ/正立階段枠・両脇の開いたトラップドア鎧戸を組み合わせた中世窓
+    styles: [medieval]
+    min_bay_width: 3
+    min_height: 4
+    occupied_cells:
+      bounds: [[-1, 0, -1], [1, 3, 0]]
+      parts:
+        - role: sill
+          bounds: [[0, 0, 0], [0, 0, 0]]
+          block_hint: stairs[half=top]
+        - role: glazing
+          bounds: [[0, 1, -1], [0, 2, -1]]
+          block_hint: glass_pane
+        - role: left_shutter
+          bounds: [[-1, 1, 0], [-1, 2, 0]]
+          block_hint: trapdoor[open=true]
+        - role: right_shutter
+          bounds: [[1, 1, 0], [1, 2, 0]]
+          block_hint: trapdoor[open=true]
+        - role: lintel
+          bounds: [[0, 3, 0], [0, 3, 0]]
+          block_hint: stairs[half=bottom]
+    clearance:
+      opening_width: 1
+      opening_height: 2
+    fallback_when_narrow:
+      max_bay_width: 2
+      suggestion: 両脇のトラップドア鎧戸を省き、中央1列の後退ガラス板と上下階段枠のみにする
+    related_modules:
+      - medieval.window
+      - medieval.bay_recessed
+
+  - id: medieval.side_shutter_pair
+    category: shutter
+    summary: 1×2窓開口の両脇に開いたトラップドアを配置する中世鎧戸対
+    styles: [medieval]
+    min_bay_width: 3
+    min_height: 2
+    occupied_cells:
+      bounds: [[-1, 0, -1], [1, 1, 0]]
+      parts:
+        - role: glazing
+          bounds: [[0, 0, -1], [0, 1, -1]]
+          block_hint: glass_pane
+        - role: left_shutter
+          bounds: [[-1, 0, 0], [-1, 1, 0]]
+          block_hint: trapdoor[open=true]
+        - role: right_shutter
+          bounds: [[1, 0, 0], [1, 1, 0]]
+          block_hint: trapdoor[open=true]
+    clearance:
+      opening_width: 1
+      opening_height: 2
+    fallback_when_narrow:
+      max_bay_width: 2
+      suggestion: 鎧戸を配置せず、ガラス板単体の細窓に縮退する
+
+  - id: medieval.portico_entrance
+    category: entrance
+    summary: 通行開口と両脇の枠、屋外側へ張り出す石造庇を備えた中世入口
+    styles: [medieval]
+    min_bay_width: 3
+    min_height: 4
+    occupied_cells:
+      bounds: [[-1, 0, 0], [1, 3, 2]]
+      parts:
+        - role: threshold
+          bounds: [[-1, 0, 0], [1, 0, 0]]
+          block_hint: full
+        - role: canopy
+          bounds: [[-1, 3, 0], [1, 3, 2]]
+          block_hint: slab[type=bottom]
+    clearance:
+      opening_width: 1
+      opening_height: 2
+    fallback_when_narrow:
+      max_bay_width: 2
+      suggestion: 1×2のドア開口を維持し、庇を1ブロック張り出しのハーフへ簡略化する
+    related_modules:
+      - medieval.entry_portico
+
+  - id: medieval.corbel_eave
+    category: eave
+    summary: 壁上から屋外側へ張り出す逆さ階段ブラケットとコーニス軒先
+    styles: [medieval]
+    min_bay_width: 3
+    min_height: 2
+    occupied_cells:
+      bounds: [[-1, 0, 0], [1, 1, 1]]
+      parts:
+        - role: corbel_wall
+          bounds: [[-1, 0, 0], [1, 0, 0]]
+          block_hint: full
+        - role: cornice_overhang
+          bounds: [[-1, 1, 0], [1, 1, 1]]
+          block_hint: stairs[half=top]
+    related_modules:
+      - medieval.stone_cornice
+      - medieval.gable_eave
+
+  - id: medieval.stone_arch_span
+    category: decoration
+    summary: 両側の受け柱・逆さ階段スパンドレル・要石ハーフで組む石造アーチ
+    styles: [medieval]
+    min_bay_width: 3
+    min_height: 4
+    occupied_cells:
+      bounds: [[-1, 0, 0], [1, 3, 0]]
+      parts:
+        - role: left_spandrel
+          bounds: [[-1, 2, 0], [-1, 2, 0]]
+          block_hint: stairs[half=top]
+        - role: right_spandrel
+          bounds: [[1, 2, 0], [1, 2, 0]]
+          block_hint: stairs[half=top]
+        - role: keystone
+          bounds: [[0, 3, 0], [0, 3, 0]]
+          block_hint: slab[type=bottom]
+    clearance:
+      opening_width: 1
+      opening_height: 2
+    fallback_when_narrow:
+      max_bay_width: 2
+      suggestion: スパンドレル階段を省き、直線まぐさの矩形開口へ縮退する
+    related_modules:
+      - medieval.arched_gate
+
+  - id: medieval.wall_lantern_bracket
+    category: decoration
+    summary: 壁面からフェンス腕木で突き出し、直下にランタンを吊る外灯装飾
+    styles: [medieval]
+    min_bay_width: 1
+    min_height: 3
+    occupied_cells:
+      bounds: [[0, 0, 0], [0, 2, 1]]
+      parts:
+        - role: wall_mount
+          bounds: [[0, 2, 0], [0, 2, 0]]
+          block_hint: full
+        - role: arm_bracket
+          bounds: [[0, 2, 1], [0, 2, 1]]
+          block_hint: fence
+        - role: hanging_lantern
+          bounds: [[0, 1, 1], [0, 1, 1]]
+          block_hint: minecraft:lantern[hanging=true]
+    related_modules:
+      - medieval.lantern_post
